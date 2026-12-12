@@ -1,0 +1,22 @@
+## Interface: 120107
+## Title: nugsMeter
+## Category: nugsAddons
+## Notes: A clean, simple damage meter on top of the game's own combat data.|nWindows you can stack, a settings window with a live preview, and a per-spell breakdown.|nCreated by nugs.
+## Author: nugs
+## Version: 0.1.4
+## IconTexture: Interface\AddOns\nugsMeter\icon
+## SavedVariables: nugsMeterDB
+## X-Author: nugs
+## X-Copyright: Copyright (c) 2026 nugs. All Rights Reserved.
+## X-License: All Rights Reserved
+## X-Category: Combat
+
+nugsMove.lua
+nugsHide.lua
+Core.lua
+Style.lua
+Data.lua
+Menu.lua
+Window.lua
+Breakdown.lua
+Options.lua

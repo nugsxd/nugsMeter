@@ -10,6 +10,7 @@
 ## X-Copyright: Copyright (c) 2026 nugs. All Rights Reserved.
 ## X-License: All Rights Reserved
 ## X-Category: Combat
+## X-Curse-Project-ID: 1868713
 
 nugsMove.lua
 nugsHide.lua

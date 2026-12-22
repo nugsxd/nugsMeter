@@ -80,7 +80,6 @@ local function Build()
     menu:EnableMouseWheel(true)
     menu:SetScript("OnMouseWheel", function(_, delta) Menu.Scroll(-delta * ROW_H * 3) end)
 
-    menu:EnableKeyboard(true)
     menu:SetScript("OnKeyDown", function(self, key)
         if key == "ESCAPE" and not InCombatLockdown() then
             SafePropagate(self, false)
@@ -99,6 +98,15 @@ local function Build()
         SafePropagate(self, true)
         catcher:Hide()
         self.owner = nil
+    end)
+    -- Escape, but never at the price of the keyboard: a frame that listens without
+    -- passing keys on swallows all of them, and passing them on cannot be switched on
+    -- in combat. A menu first opened mid-fight stays deaf until it is opened again.
+    menu:EnableKeyboard(false)
+    menu:HookScript("OnShow", function(self)
+        if self.listening or InCombatLockdown() then return end
+        self.listening = true
+        self:EnableKeyboard(true)
     end)
     -- Closes with whatever opened it.
     menu:SetScript("OnUpdate", function(self)
@@ -172,6 +180,7 @@ local function SetRowFont(row, item)
         row.text:SetText((item.text or "") .. " |cff888888(unavailable)|r")
     end
 end
+
 
 function Menu.IsOpen() return menu and menu:IsShown() end
 

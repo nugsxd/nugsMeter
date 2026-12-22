@@ -31,6 +31,14 @@ NM.name    = ADDON_NAME
 NM.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version"))
              or "0.1.0"
 
+-- The install folder this client runs from. Forever's interface number is 16001,
+-- retail's 120000+, so the major version tells them apart.
+function NM.ClientFolder()
+    local toc = GetBuildInfo and select(4, GetBuildInfo())
+    if type(toc) == "number" and toc < 20000 then return "_forever_" end
+    return "_retail_"
+end
+
 local PREFIX = "|cff6fc2ffnugsMeter|r: "
 function NM.Print(msg)
     print(PREFIX .. tostring(msg))
@@ -174,6 +182,7 @@ end
 function NM.ResetData()
     if C_DamageMeter and C_DamageMeter.ResetAllCombatSessions then
         C_DamageMeter.ResetAllCombatSessions()
+        NM.Data.ReleaseCurrent()   -- the leftover fight from before login is gone too
     end
     for _, m in pairs(NM.meters or {}) do
         if type(m.cfg.segment) == "number" then m.cfg.segment = "current" end
@@ -401,12 +410,18 @@ events:SetScript("OnEvent", function(_, event, arg1)
 
     elseif event == "PLAYER_ENTERING_WORLD" or event == "GROUP_ROSTER_UPDATE" then
         if NM.ready then
+            -- arg1 is isInitialLogin: true for a login, false for a /reload or a
+            -- loading screen. Logging back into a running fight keeps that fight.
+            if event == "PLAYER_ENTERING_WORLD" and arg1 and not InCombatLockdown() then
+                NM.Data.HoldCurrent()
+            end
             NM.UpdateVisibility()
             NM.MarkDirty()
         end
 
     elseif event == "PLAYER_REGEN_DISABLED" then
         NM.inCombat = true
+        NM.Data.OnCombatStart()
         if NM.OnCombatStart then NM.OnCombatStart() end
         NM.MarkDirty()
 

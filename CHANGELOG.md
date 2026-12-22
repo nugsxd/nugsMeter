@@ -1,5 +1,26 @@
 # nugsMeter changelog
 
+## 0.3.0
+
+- **Logging in starts fresh.** The Current view no longer carries on with the last
+  fight from before you logged out, counting the time you were offline. It waits for
+  your next fight instead. Your recorded fights are kept.
+- **Reset button on the title bar,** beside the menu button. It asks before it clears
+  anything. Untick it in the Bars tab if you would rather not have it.
+- **Fixes.** Changing a window's size with the scale slider keeps it where it is. A window
+  that was hidden shows current numbers when it comes back. Long titles are cut off
+  instead of running into the timer. The death recap follows the fight you pick. More
+  than six windows can all be reached in the settings. The menu no longer eats your key
+  presses when first opened in combat, and drawing the bars is lighter.
+- Typing a number into a slider's box works with its unit still there, like "30 px".
+
+## 0.2.0
+
+- **Works on WoW Forever.** Forever has the same combat data as retail, so every
+  view, the spell breakdown and the death recap work there too.
+- The background picture folder is `World of Warcraft\_forever_\Interface\nugsMeter\`
+  on Forever. The tooltip names the right folder for the game you are in.
+
 ## 0.1.4
 
 - Window border: choose its size (0 to 8 pixels, 0 for none) and colour. The

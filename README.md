@@ -1,6 +1,6 @@
 # nugsMeter
 
-data**, the same source as Blizzard's built-in meter, so it is accurate, light and
+A clean, simple damage meter. It reads **the game's own combat data**, the same source as Blizzard's built-in meter, so it is accurate, light and
 live during the fight. Everything about how it looks is yours to set, with a preview
 that changes as you go.
 
@@ -62,11 +62,12 @@ off. One scale applies to the whole group.
 
 ## Notes
 
-- **Retail only.**
+- **Retail and WoW Forever.**
 - **Percentages appear when a fight ends.** While a fight runs, the game lets addons
   display the numbers but not do arithmetic on them, so no addon can work out a live
   percentage. Only Blizzard's own meter can.
 - **Background picture:** put a `.tga` or `.blp` file in
-  `World of Warcraft\_retail_\Interface\nugsMeter\` and type its name in the settings.
+  `World of Warcraft\_retail_\Interface\nugsMeter\` (on Forever,
+  `World of Warcraft\_forever_\Interface\nugsMeter\`) and type its name in the settings.
   It lives outside the addon folder, so updates never delete it.
 - Part of the nugs family. **nugsSuite** is recommended but never required.

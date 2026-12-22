@@ -374,6 +374,9 @@ function Meter:ApplyStyle()
     self.header.view.text:SetTextColor(1, 0.84, 0.42)
     self.header.seg.text:SetTextColor(0.80, 0.80, 0.80)
     self.header.timer:SetTextColor(0.55, 0.55, 0.55)
+    self.header.reset:SetShown(style.showReset)
+    self.header.timer:ClearAllPoints()
+    self.header.timer:SetPoint("RIGHT", style.showReset and self.header.reset or self.header.menu, "LEFT", -5, 0)
     ApplyFont(self.empty, style)
 
     self:UpdateChrome()
@@ -559,6 +562,7 @@ local function HeaderButton(parent)
     b:SetHeight(HEADER_H)
     b.text = b:CreateFontString(nil, "OVERLAY")
     b.text:SetPoint("LEFT", 0, 0)
+    b.text:SetPoint("RIGHT", 0, 0)
     b.text:SetJustifyH("LEFT")
     b.text:SetWordWrap(false)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -573,7 +577,8 @@ function NM.CreateMeter(parent, cfg, preview)
     for k, fn in pairs(Meter) do m[k] = fn end
     m.cfg, m.preview, m.rows, m.offset = cfg, preview, {}, 0
     m:SetSize(cfg.w, cfg.h)
-    m:SetFrameStrata(preview and "DIALOG" or "MEDIUM")
+    -- The preview shares its window's strata, below the game's colour picker (DIALOG).
+    m:SetFrameStrata(preview and "HIGH" or "MEDIUM")
     if not preview then
         m:SetClampedToScreen(true)
         m:SetResizable(true)
@@ -616,8 +621,18 @@ function NM.CreateMeter(parent, cfg, preview)
         line:SetColorTexture(0.8, 0.8, 0.8, 0.9)
     end
 
+    header.reset = CreateFrame("Button", nil, header)
+    header.reset:SetSize(16, HEADER_H)
+    header.reset:SetPoint("RIGHT", header.menu, "LEFT", -3, 0)
+    header.reset.icon = header.reset:CreateTexture(nil, "OVERLAY")
+    header.reset.icon:SetSize(13, 13)
+    header.reset.icon:SetPoint("CENTER")
+    header.reset.icon:SetTexture("Interface\\Buttons\\UI-RefreshButton")
+    header.reset.icon:SetDesaturated(true)
+    header.reset.icon:SetVertexColor(0.8, 0.8, 0.8)
+
+    -- Anchored in ApplyStyle: beside the reset button, or the menu without one.
     header.timer = header:CreateFontString(nil, "OVERLAY")
-    header.timer:SetPoint("RIGHT", header.menu, "LEFT", -5, 0)
     header.timer:SetJustifyH("RIGHT")
 
     header.view = HeaderButton(header)
@@ -917,6 +932,17 @@ function NM.WireMeter(m)
         NM.Menu.Open(self, SegmentMenu(m))
     end)
     header.menu:SetScript("OnClick", function() NM.OpenWindowMenu(m) end)
+    header.reset:SetScript("OnClick", NM.ConfirmReset)
+    header.reset:SetScript("OnEnter", function(self)
+        self.icon:SetVertexColor(1, 1, 1)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Reset meter data", 0.85, 0.85, 0.85)
+        GameTooltip:Show()
+    end)
+    header.reset:SetScript("OnLeave", function(self)
+        self.icon:SetVertexColor(0.8, 0.8, 0.8)
+        GameTooltip:Hide()
+    end)
     header:EnableMouseWheel(true)
     header:SetScript("OnMouseWheel", function(_, delta) StepSegment(m, delta) end)
     header:SetScript("OnMouseUp", function(_, button)
@@ -989,7 +1015,11 @@ NM.ShouldShow = ShouldShow
 
 function NM.UpdateVisibility()
     local show = ShouldShow()
-    for _, m in pairs(NM.meters) do m:SetShown(show) end
+    for _, m in pairs(NM.meters) do
+        -- Nothing is drawn while hidden, so a window coming back has old numbers in it.
+        if show and not m:IsShown() then NM.MarkDirty() end
+        m:SetShown(show)
+    end
     if not show and NM.HideBreakdown then NM.HideBreakdown() end
 end
 
@@ -1063,6 +1093,12 @@ end
 
 function NM.SetScale(cfg, scale)
     local root = RootOf(cfg)
+    -- The position is kept in the window's own scale, so it has to be converted or
+    -- the window slides across the screen as it grows.
+    local ratio = (root.scale or 1) / scale
+    if root.left and root.top then
+        root.left, root.top = root.left * ratio, root.top * ratio
+    end
     root.scale = scale
     PlaceTree(root)
 end

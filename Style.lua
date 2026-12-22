@@ -95,15 +95,22 @@ end
 function NM.TextureList() return MediaList(STOCK_TEXTURES, "statusbar") end
 function NM.FontList()    return MediaList(STOCK_FONTS, "font") end
 
-local function Find(list, name, fallback)
-    for _, e in ipairs(list) do
+-- One name to one path. Asked for directly rather than looked up in the lists above:
+-- those fetch every texture and font you have installed, and this runs for every row.
+local function MediaPath(stock, lsmKind, name)
+    for _, e in ipairs(stock) do
         if e.name == name then return e.path end
     end
-    return fallback
+    local LSM = _G.LibStub and _G.LibStub("LibSharedMedia-3.0", true)
+    if LSM and name then
+        local ok, path = pcall(LSM.Fetch, LSM, lsmKind, name, true)
+        if ok and type(path) == "string" then return path end
+    end
+    return stock[1].path
 end
 
-function NM.TexturePath(name) return Find(NM.TextureList(), name, STOCK_TEXTURES[1].path) end
-function NM.FontPath(name)    return Find(NM.FontList(), name, STOCK_FONTS[1].path) end
+function NM.TexturePath(name) return MediaPath(STOCK_TEXTURES, "statusbar", name) end
+function NM.FontPath(name)    return MediaPath(STOCK_FONTS, "font", name) end
 
 --------------------------------------------------------------------------------
 -- Style
@@ -141,8 +148,9 @@ NM.STYLE_DEFAULTS = {
     borderSize  = 1,                         -- pixels; 0 = no border
     borderColor = { 0, 0, 0, 1 },
     header      = true,                      -- the title strip; always shown while unlocked
+    showReset   = true,                      -- the reset button on the title strip
     headerColor = { 0.08, 0.08, 0.09, 0.95 },
-    accent      = { 0.35, 0.72, 1.00, 1 },
+    accent     = { 0.35, 0.72, 1.00, 1 },
     headerFont  = "Friz Quadrata TT",       -- the title bar has its own font
     headerFontSize = 11,
 }

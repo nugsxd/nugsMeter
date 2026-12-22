@@ -1,9 +1,9 @@
-## Interface: 120107
+## Interface: 120107, 16001
 ## Title: nugsMeter
 ## Category: nugsAddons
 ## Notes: A clean, simple damage meter on top of the game's own combat data.|nWindows you can stack, a settings window with a live preview, and a per-spell breakdown.|nCreated by nugs.
 ## Author: nugs
-## Version: 0.1.4
+## Version: 0.3.0
 ## IconTexture: Interface\AddOns\nugsMeter\icon
 ## SavedVariables: nugsMeterDB
 ## X-Author: nugs

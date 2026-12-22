@@ -114,11 +114,57 @@ function Data.Clock(seconds)
     return ("%d:%02d"):format(m, s)
 end
 
+--------------------------------------------------------------------------------
+-- The leftover fight after a login
+--
+-- The game saves its fights to disk, so after a login "Current" is still the last
+-- fight from before the logout, with its clock counting the time spent offline and
+-- its per-second numbers divided by that. Until a new fight begins, Current
+-- therefore reads as empty. Nothing is deleted: this only changes what is shown.
+--
+-- The new fight is recognised by its clock: shorter than the leftover's. The combat
+-- event alone is too early, the game may not have started the new fight yet, so
+-- after it the clock gets ROLL_WAIT seconds before Current is shown regardless.
+--------------------------------------------------------------------------------
+local ROLL_WAIT = 2
+local held, heldClock, heldUntil = false, nil, nil
+
+local function CurrentClock()
+    local api = API()
+    if not (api and api.GetSessionDurationSeconds) then return nil end
+    local ok, d = pcall(api.GetSessionDurationSeconds, CURRENT)
+    return ok and NM.Plain(d) or nil
+end
+
+function Data.HoldCurrent()
+    held, heldClock, heldUntil = true, CurrentClock(), nil
+end
+
+function Data.ReleaseCurrent()
+    held, heldClock, heldUntil = false, nil, nil
+end
+
+function Data.OnCombatStart()
+    if held then heldUntil = GetTime() + ROLL_WAIT end
+end
+
+local function CurrentIsLeftover()
+    if not held then return false end
+    local d = CurrentClock()
+    if (d and heldClock and d < heldClock) or (heldUntil and GetTime() >= heldUntil) then
+        Data.ReleaseCurrent()
+        return false
+    end
+    heldClock = d or heldClock
+    return true
+end
+
 -- Plain seconds or nil. The duration getter takes only a session TYPE, so a past
 -- fight's length comes from the session list.
 function Data.Duration(seg)
     local api = API()
     if not api then return nil end
+    if seg == "current" and CurrentIsLeftover() then return nil end
     if seg == "current" or seg == "overall" then
         if not api.GetSessionDurationSeconds then return nil end
         local ok, d = pcall(api.GetSessionDurationSeconds, seg == "current" and CURRENT or OVERALL)
@@ -132,6 +178,7 @@ end
 function Data.Read(seg, viewType)
     local api = API()
     if not api then return nil end
+    if seg == "current" and CurrentIsLeftover() then return nil end
     local ok, session
     if seg == "current" then
         ok, session = pcall(api.GetCombatSessionFromType, CURRENT, viewType)
@@ -211,6 +258,7 @@ function Data.Breakdown(seg, viewType, who)
     if not (api and api.GetCombatSessionSourceFromType) then
         return nil, "This client has no spell breakdown."
     end
+    if seg == "current" and CurrentIsLeftover() then return nil, "Waiting for combat" end
 
     local guid, cid = who.guid, who.creatureID
     if not guid and not cid then
@@ -229,7 +277,8 @@ function Data.Breakdown(seg, viewType, who)
         end
     end
     if not guid and not cid then
-        return nil, "Spells for other players show as soon as combat ends."
+        return nil, InCombatLockdown() and "Spells for other players show as soon as combat ends."
+                    or "No spell detail for this row."
     end
 
     local ok, result

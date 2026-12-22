@@ -340,6 +340,8 @@ end
 function NM.RefreshBreakdownFor(m)
     if bd and bd:IsShown() and state.meter == m then
         state.offset = 0
+        -- Another fight, another death: the recap is looked up again.
+        if state.who then state.who.recap = nil end
         NM.RefreshBreakdown()
     end
 end

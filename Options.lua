@@ -49,11 +49,6 @@ local selectedId
 local sink                           -- the list newly built widgets register into
 local preview, previewHolder, editingLabel
 
-local function SafePropagate(frame, value)
-    if InCombatLockdown() then return end
-    frame:SetPropagateKeyboardInput(value)
-end
-
 --------------------------------------------------------------------------------
 -- What is being edited
 --------------------------------------------------------------------------------
@@ -280,7 +275,9 @@ local function Slider(parent, title, minV, maxV, step, getter, setter, fmt)
     end)
 
     local function CommitTyped(text)
-        local n = tonumber(text)
+        -- The box shows its unit, so a number typed in front of one counts.
+        local n = tonumber(text) or tonumber(text:match("^%s*(-?%d*%.?%d+)"))
+        if text == string.format(fmt, getter() or 0) then n = nil end
         -- Nothing to do when it already matches: losing focus fires this too, and
         -- re-applying the box over a value just dragged would undo the drag.
         if n and math.abs(n - (getter() or 0)) < 1e-6 then n = nil end
@@ -539,7 +536,7 @@ local function ImageInput(parent, getter, setter)
     box:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Background picture")
-        GameTooltip:AddLine("1. Make a folder named nugsMeter inside World of Warcraft\\_retail_\\Interface\\", 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine("1. Make a folder named nugsMeter inside World of Warcraft\\" .. NM.ClientFolder() .. "\\Interface\\", 0.8, 0.8, 0.8, true)
         GameTooltip:AddLine("2. Save your picture there as a .tga or .blp file.", 0.8, 0.8, 0.8, true)
         GameTooltip:AddLine("3. Type its name here, e.g. dragon.tga, and press Enter.", 0.8, 0.8, 0.8, true)
         GameTooltip:AddLine("A picture added while the game is running may need a restart before it shows.", 0.6, 0.6, 0.6, true)
@@ -708,7 +705,7 @@ end
 -- Windows tab
 --------------------------------------------------------------------------------
 local LIST_ROWS = 6
-local listRows = {}
+local listRows, listOffset = {}, 0
 
 local function AnchorText(cfg)
     if not cfg.anchor then return "" end
@@ -746,10 +743,22 @@ local function BuildWindowList(content, col)
         end)
         listRows[i] = row
     end
+    -- More windows than rows: the wheel walks through the rest.
+    local more = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    more:SetPoint("BOTTOMRIGHT", holder, "TOPRIGHT", 0, 3)
+    holder:SetScript("OnMouseWheel", function(_, delta)
+        listOffset = listOffset - delta
+        holder.Refresh()
+    end)
+
     holder.Refresh = function()
         local cfgSel = SelectedConfig()
+        local extra = math.max(0, #NM.db.windows - LIST_ROWS)
+        listOffset = math.max(0, math.min(listOffset, extra))
+        holder:EnableMouseWheel(extra > 0)
+        more:SetText(extra > 0 and (#NM.db.windows .. " windows - scroll for more") or "")
         for i, row in ipairs(listRows) do
-            local cfg = NM.db.windows[i]
+            local cfg = NM.db.windows[i + listOffset]
             if cfg then
                 row.cfgId = cfg.id
                 local view = NM.ViewInfo(cfg.view)
@@ -932,6 +941,8 @@ local function BuildBarsPanel(content)
         function() return (EditStyle().borderSize or 0) > 0 end)
     col:Add(Check(content, "Show the title bar", StyleGet("header"), StyleSet("header"),
         "Off hides it while the windows are locked. Right-click a window for its menu."), ROW_H)
+    col:Add(Check(content, "Reset button on the title bar", StyleGet("showReset"), StyleSet("showReset"),
+        "Clears every recorded fight. It asks before it does."), ROW_H)
     col:Add(Swatch(content, "Title bar", StyleColor("headerColor"), true), ROW_H + 2)
     col:Add(Swatch(content, "Accent line", StyleColor("accent"), false), ROW_H + 2)
 end

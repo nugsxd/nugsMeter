@@ -3,7 +3,7 @@
 ## Category: nugsAddons
 ## Notes: A clean, simple damage meter on top of the game's own combat data.|nWindows you can stack, a settings window with a live preview, and a per-spell breakdown.|nCreated by nugs.
 ## Author: nugs
-## Version: 0.3.0
+## Version: 0.4.0
 ## IconTexture: Interface\AddOns\nugsMeter\icon
 ## SavedVariables: nugsMeterDB
 ## X-Author: nugs
@@ -20,4 +20,7 @@ Data.lua
 Menu.lua
 Window.lua
 Breakdown.lua
+Hover.lua
+Specs.lua
+Compare.lua
 Options.lua

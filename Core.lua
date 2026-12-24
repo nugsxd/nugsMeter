@@ -68,6 +68,9 @@ NM.DEFAULTS = {
     locked          = false,
     shown           = true,        -- the "hide every window" switch
     showWhen        = "always",    -- always | group | instance
+    hoverDetails    = true,        -- pointing at a player shows their spells and targets
+    hoverSpells     = 6,
+    hoverTargets    = 5,
     switchToCurrent = true,        -- a pull moves windows showing an old fight to Current
     alwaysShowMe    = true,        -- your row stays visible even when you rank below the fold
     hideBlizzard    = true,        -- switch the game's own meter off (its data keeps flowing)
@@ -183,6 +186,7 @@ function NM.ResetData()
     if C_DamageMeter and C_DamageMeter.ResetAllCombatSessions then
         C_DamageMeter.ResetAllCombatSessions()
         NM.Data.ReleaseCurrent()   -- the leftover fight from before login is gone too
+        NM.Data.TargetsChanged(true)
     end
     for _, m in pairs(NM.meters or {}) do
         if type(m.cfg.segment) == "number" then m.cfg.segment = "current" end
@@ -388,7 +392,7 @@ local function RegisterSuite()
     }
 end
 
-events:SetScript("OnEvent", function(_, event, arg1)
+events:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "ADDON_LOADED" then
         if arg1 ~= ADDON_NAME then return end
         InitDB()
@@ -422,17 +426,21 @@ events:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_REGEN_DISABLED" then
         NM.inCombat = true
         NM.Data.OnCombatStart()
+        NM.Data.TargetsChanged(true)
         if NM.OnCombatStart then NM.OnCombatStart() end
         NM.MarkDirty()
 
     elseif event == "PLAYER_REGEN_ENABLED" then
         NM.inCombat = false
         plainUntil = GetTime() + PLAIN_WAIT
+        NM.Data.TargetsChanged(true)
         NM.ApplyBlizzardMeter()   -- in case a change was asked for mid-fight
         NM.MarkDirty()
 
     else
         -- One of the meter events.
+        NM.Data.TargetsChanged(event == "DAMAGE_METER_RESET",
+            event == "DAMAGE_METER_CURRENT_SESSION_UPDATED" and 0 or NM.Plain(arg2))
         NM.MarkDirty()
     end
 end)
@@ -458,10 +466,12 @@ SlashCmdList.NUGSMETER = function(msg)
     elseif msg == "toggle" or msg == "show" or msg == "hide" then
         if msg == "toggle" then NM.db.shown = not NM.db.shown else NM.db.shown = (msg == "show") end
         NM.UpdateVisibility()
+    elseif msg == "compare" then
+        NM.OpenCompare("current")
     elseif msg == "probe" then
         NM.Probe(true)
     else
         NM.Print("|cffffd479/nmeter|r settings, |cffffd479lock|r / |cffffd479unlock|r, " ..
-                 "|cffffd479new|r window, |cffffd479toggle|r, |cffffd479reset|r data.")
+                 "|cffffd479new|r window, |cffffd479compare|r, |cffffd479toggle|r, |cffffd479reset|r data.")
     end
 end

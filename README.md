@@ -17,10 +17,29 @@ Open the settings with **/nmeter**.
 - **Your own row is always visible,** even when you rank lower than the window has room
   for.
 
-## Spell breakdown
+## Point at a player
 
-Click a player to see their spells. Yours update live. Other players' spells fill in
-the moment combat ends. On the Deaths view, clicking shows the death recap instead.
+Hover over a name to see their total, their top spells and **the enemies they damaged
+most**. On the Deaths view it shows the last hits they took, and on Enemy Damage Taken it
+shows who hit that enemy.
+
+Your own spells update live. Targets, and other players' spells, fill in the moment
+combat ends. Pick how many spells and targets to list in the settings, or turn it off.
+
+Click a player to keep the details open: their full spell list, which scrolls, with their
+top targets under it.
+
+## Compare players
+
+Right-click a window (or type **/nmeter compare**) and choose **Compare players** for a
+large window with everyone's damage, every ability and every target. Look at your own
+numbers, or put two players of the same class and spec side by side.
+
+Click a target to narrow it all down to that enemy: who damaged it, how much, and with
+which abilities. The game gives one total per target, not one per ability, so abilities can
+only be shown for fights where that enemy was the only one a player hit.
+
+It opens between fights and closes when a pull starts.
 
 ## Windows that snap together
 
@@ -56,6 +75,7 @@ off. One scale applies to the whole group.
 /nmeter              open the settings   (also /nugsmeter)
 /nmeter lock         lock the windows   (/nmeter unlock to move them)
 /nmeter new          add a window
+/nmeter compare      compare players, between fights
 /nmeter toggle       show or hide the meter
 /nmeter reset        clear the recorded fights
 ```

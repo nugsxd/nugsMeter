@@ -260,6 +260,7 @@ local function CreateRow(m)
     row:SetScript("OnEnter", function(self)
         self.hl:Show()
         if m.preview then return end
+        if NM.db.hoverDetails then return NM.ShowHover(m, self) end
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Click for spell breakdown", 0.85, 0.85, 0.85)
         GameTooltip:AddLine("Right-click for the window menu", 0.6, 0.6, 0.6)
@@ -268,9 +269,13 @@ local function CreateRow(m)
     row:SetScript("OnLeave", function(self)
         self.hl:Hide()
         GameTooltip:Hide()
+        NM.HideHover(self)
     end)
+    -- A row can go away under a still mouse: the meter hides, or the data is reset.
+    row:SetScript("OnHide", function(self) NM.HideHover(self) end)
     row:SetScript("OnClick", function(self, button)
         if m.preview then return end
+        NM.HideHover(self)
         if button == "RightButton" then
             NM.OpenWindowMenu(m, self)
         elseif self.who then
@@ -291,6 +296,16 @@ local function StyleRow(row, style)
     row.track:SetColorTexture(tc[1], tc[2], tc[3], tc[4] or 1)
     ApplyFont(row.name, style)
     ApplyFont(row.value, style)
+end
+
+-- The name as it is written on screen: without the realm, when that is the setting.
+function NM.DisplayName(style, name)
+    name = name or "?"
+    if style.shortNames then
+        local ok, short = pcall(Ambiguate, name, "short")
+        if ok and short ~= nil then return short end
+    end
+    return name
 end
 
 local function FillRow(row, m, src, rank, session, style, view, plainTotal)
@@ -317,11 +332,7 @@ local function FillRow(row, m, src, rank, session, style, view, plainTotal)
         SetBar(row.bar, style.smooth and not session.sample, session.maxAmount, src.totalAmount)
     end
 
-    local name = src.name or "?"
-    if style.shortNames then
-        local ok, short = pcall(Ambiguate, name, "short")
-        if ok and short ~= nil then name = short end
-    end
+    local name = NM.DisplayName(style, src.name)
     if style.showRank then
         row.name:SetFormattedText("%d. %s", rank, name)
     else
@@ -335,6 +346,7 @@ local function FillRow(row, m, src, rank, session, style, view, plainTotal)
 
     SetValueText(row.value, style, view, src, plainTotal)
     row.who = (not m.preview) and NM.Data.Identify(src, rank) or nil
+    row.src, row.plainTotal = src, plainTotal    -- for the hover card's heading
     row:Show()
 end
 
@@ -496,6 +508,7 @@ function Meter:Refresh()
     local session = NM.Data.Read(cfg.segment, cfg.view)
     local empty = (cfg.segment == "current") and "Waiting for combat" or "Nothing recorded"
     self:Render(session, view, empty)
+    NM.RefreshHover(self)
 end
 
 --------------------------------------------------------------------------------
@@ -908,6 +921,10 @@ function NM.OpenWindowMenu(m, owner)
     local count = #db.windows
     NM.Menu.Open(owner or m.header.menu, {
         { text = "nugsMeter", title = true },
+        { text = InCombatLockdown() and "Compare players (after the fight)" or "Compare players...",
+          disabled = InCombatLockdown(),
+          func = function() NM.OpenCompare(m.cfg.segment, owner and owner.who) end },
+        { divider = true },
         { text = "New window", func = function() NM.AddWindow(m) end },
         { text = db.locked and "Unlock windows" or "Lock windows", func = function() NM.SetLocked(not db.locked) end },
         { text = "Settings...", func = function() NM.ToggleOptions(true, m.cfg.id) end },
@@ -1039,6 +1056,7 @@ end
 function NM.RefreshAll()
     for _, m in pairs(NM.meters) do m:Refresh() end
     if NM.RefreshBreakdown then NM.RefreshBreakdown() end
+    NM.RefreshCompare()
     NM.Probe()
 end
 
@@ -1047,6 +1065,8 @@ function NM.ApplyAllStyles()
         m:ApplyStyle()
         m:Refresh()
     end
+    NM.HideHover()
+    NM.StyleCompare()
     if NM.StyleBreakdown then NM.StyleBreakdown() end
 end
 
@@ -1114,6 +1134,7 @@ end
 function NM.OnCombatStart()
     if not NM.db.locked then NM.SetLocked(true) end
     if NM.OnCombatStartOptions then NM.OnCombatStartOptions() end
+    NM.CloseCompare()
     if NM.db.switchToCurrent then
         for _, m in pairs(NM.meters) do
             if m.cfg.segment ~= "current" and m.cfg.segment ~= "overall" then

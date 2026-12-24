@@ -1027,6 +1027,16 @@ local function BuildBehaviourPanel(content)
             end, opt.tip), ROW_H)
     end
 
+    col:Header("Player details")
+    col:Add(Check(content, "Show spells and targets when pointing at a name",
+        function() return db().hoverDetails end,
+        function(v) db().hoverDetails = v; NM.HideHover() end,
+        "Clicking opens the full list, which stays open and scrolls. During a fight the game keeps names from addons, so targets fill in when it ends."), ROW_H)
+    col:Add(Slider(content, "Spells to list when pointing", 3, 12, 1,
+        function() return db().hoverSpells end, function(v) db().hoverSpells = v end, "%d"), 44)
+    col:Add(Slider(content, "Targets to list", 1, 10, 1,
+        function() return db().hoverTargets end, function(v) db().hoverTargets = v; NM.StyleBreakdown() end, "%d"), 44)
+
     col:Header("During a fight")
     col:Add(Check(content, "Jump to the current fight when a pull starts",
         function() return db().switchToCurrent end, function(v) db().switchToCurrent = v end,

@@ -1,5 +1,22 @@
 # nugsMeter changelog
 
+## 0.4.0
+
+- **Point at a player to see what they did.** Hovering a name shows their total, their top
+  spells and the enemies they damaged most, without clicking. On the Deaths view it shows
+  the last hits they took, and on Enemy Damage Taken it shows who hit that enemy.
+- Your own spells update live. Targets, and other players' spells, fill in as soon as the
+  fight ends, because the game keeps names from addons during it.
+- Choose how many spells and targets to list in the Behaviour tab, or turn it off.
+- **Top targets in the click window too,** under the full spell list, on the damage views.
+- **Compare players.** A large window, on the right-click menu or `/nmeter compare`, with
+  everyone's damage and every target. Look at your own numbers, or put two players of the
+  same class and spec side by side. Click a target to see who damaged it and with which
+  abilities. The game gives one total per target, so abilities show only for fights where
+  it was the only target a player hit. It opens between fights and closes on a pull.
+- A pet's abilities now carry its name.
+- The full list on Damage Taken and Enemy Damage Taken now says who each hit was from.
+
 ## 0.3.0
 
 - **Logging in starts fresh.** The Current view no longer carries on with the last

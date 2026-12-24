@@ -17,6 +17,8 @@ local ADDON_NAME, NM = ...
 -- Views
 -- In the order the view menu lists them. `perSecondPrimary` means the big number
 -- is the per-second one; `noPerSecond` means a per-second figure is meaningless.
+-- `targets`: the hover card lists who was hit. `namesOther`: a spell line is about
+-- somebody else's hit, so it names them. `enemies`: the rows are the enemies.
 -- The labels prefer the game's own strings so they read the same as its meter.
 --------------------------------------------------------------------------------
 local T = (Enum and Enum.DamageMeterType) or {}
@@ -27,11 +29,11 @@ local function L(globalName, fallback)
 end
 
 NM.VIEWS = {
-    { type = T.DamageDone or 0,  label = L("DAMAGE_METER_TYPE_DAMAGE_DONE", "Damage Done"), short = "Damage", group = "Damage" },
-    { type = T.Dps or 1,         label = L("DAMAGE_METER_TYPE_DPS", "DPS"), short = "DPS", group = "Damage", perSecondPrimary = true },
-    { type = T.DamageTaken or 7, label = L("DAMAGE_METER_TYPE_DAMAGE_TAKEN", "Damage Taken"), short = "Taken", group = "Damage" },
-    { type = T.AvoidableDamageTaken or 8, label = L("DAMAGE_METER_TYPE_AVOIDABLE_DAMAGE_TAKEN", "Avoidable Damage Taken"), short = "Avoidable", group = "Damage" },
-    { type = T.EnemyDamageTaken or 10, label = L("DAMAGE_METER_TYPE_ENEMY_DAMAGE_TAKEN", "Enemy Damage Taken"), short = "Enemies", group = "Damage", noIcon = true },
+    { type = T.DamageDone or 0,  label = L("DAMAGE_METER_TYPE_DAMAGE_DONE", "Damage Done"), short = "Damage", group = "Damage", targets = true },
+    { type = T.Dps or 1,         label = L("DAMAGE_METER_TYPE_DPS", "DPS"), short = "DPS", group = "Damage", perSecondPrimary = true, targets = true },
+    { type = T.DamageTaken or 7, label = L("DAMAGE_METER_TYPE_DAMAGE_TAKEN", "Damage Taken"), short = "Taken", group = "Damage", namesOther = true },
+    { type = T.AvoidableDamageTaken or 8, label = L("DAMAGE_METER_TYPE_AVOIDABLE_DAMAGE_TAKEN", "Avoidable Damage Taken"), short = "Avoidable", group = "Damage", namesOther = true },
+    { type = T.EnemyDamageTaken or 10, label = L("DAMAGE_METER_TYPE_ENEMY_DAMAGE_TAKEN", "Enemy Damage Taken"), short = "Enemies", group = "Damage", noIcon = true, namesOther = true, enemies = true },
     { type = T.HealingDone or 2, label = L("DAMAGE_METER_TYPE_HEALING_DONE", "Healing Done"), short = "Healing", group = "Healing" },
     { type = T.Hps or 3,         label = L("DAMAGE_METER_TYPE_HPS", "HPS"), short = "HPS", group = "Healing", perSecondPrimary = true },
     { type = T.Absorbs or 4,     label = L("DAMAGE_METER_TYPE_ABSORBS", "Absorbs"), short = "Absorbs", group = "Healing" },

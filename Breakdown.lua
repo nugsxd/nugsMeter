@@ -4,7 +4,8 @@
 -- Unauthorized copying, distribution, or modification is prohibited. See LICENSE.
 --------------------------------------------------------------------------------
 -- nugsMeter  -  Breakdown.lua
--- Click a player, see their spells.
+-- Click a player, see every one of their spells. (Pointing at them shows the top few
+-- and their targets: Hover.lua, which draws with the row functions made here.)
 --
 -- One breakdown window, tied to the meter it was opened from: change that meter's
 -- view or fight and the breakdown follows, for the same player. It draws with the
@@ -14,6 +15,10 @@
 -- own is always plain, so your spells are live. Anybody else's appear the moment
 -- the fight ends, without having to click again - the window says so meanwhile.
 --
+-- On the damage views the enemies they hit hardest sit under the spells. The window
+-- is made taller for them, so the spell list keeps its room, and they stay put while
+-- it scrolls.
+--
 -- On the Deaths view the breakdown is the death recap instead: the last hits
 -- taken, newest first, each with the health left after it.
 --------------------------------------------------------------------------------
@@ -21,9 +26,13 @@ local ADDON_NAME, NM = ...
 
 local W, H = 300, 330
 local HEADER_H = 34
+local HEADING_H = 22        -- "Top targets"
+local TARGET_COLOR = { 0.72, 0.24, 0.22 }
+local ANY_ICON = {}         -- stands in for a view: the enemies view has no icons, its attackers do
 
 local bd            -- the window
 local rows = {}
+local targetRows = {}
 local state = {}    -- { meter, who }
 
 local function Edge(f, a, b, horizontal)
@@ -38,8 +47,9 @@ local function Style()
     return state.meter and state.meter:Style() or NM.db.style
 end
 
-local function CreateRow()
-    local row = CreateFrame("Frame", nil, bd.body)
+-- One spell line: icon, bar, name and value. The hover card uses the same ones.
+function NM.CreateDetailRow(parent)
+    local row = CreateFrame("Frame", nil, parent)
     row.icon = row:CreateTexture(nil, "ARTWORK")
     row.icon:SetPoint("TOPLEFT")
     row.icon:SetPoint("BOTTOMLEFT")
@@ -57,6 +67,21 @@ local function CreateRow()
     row.name:SetPoint("RIGHT", row.value, "LEFT", -6, 0)
     row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
+    return row
+end
+
+function NM.StyleDetailRow(row, style)
+    row:SetHeight(style.barHeight)
+    row.icon:SetWidth(style.barHeight)
+    row.bar:SetStatusBarTexture(NM.TexturePath(style.barTexture))
+    local tc = style.trackColor
+    row.track:SetColorTexture(tc[1], tc[2], tc[3], tc[4] or 1)
+    NM.ApplyFont(row.name, style)
+    NM.ApplyFont(row.value, style)
+end
+
+local function CreateRow()
+    local row = NM.CreateDetailRow(bd.body)
     row:EnableMouseWheel(true)
     row:SetScript("OnMouseWheel", function(_, delta) NM.ScrollBreakdown(delta) end)
     return row
@@ -64,15 +89,14 @@ end
 
 local function StyleRows()
     local style = Style()
-    for _, row in ipairs(rows) do
-        row:SetHeight(style.barHeight)
-        row.icon:SetWidth(style.barHeight)
-        row.bar:SetStatusBarTexture(NM.TexturePath(style.barTexture))
-        local tc = style.trackColor
-        row.track:SetColorTexture(tc[1], tc[2], tc[3], tc[4] or 1)
-        NM.ApplyFont(row.name, style)
-        NM.ApplyFont(row.value, style)
-    end
+    for _, row in ipairs(rows) do NM.StyleDetailRow(row, style) end
+    for _, row in ipairs(targetRows) do NM.StyleDetailRow(row, style) end
+end
+
+-- How much of the window the targets take: none on a view that has none.
+local function TargetsHeight(style, view)
+    if not view.targets then return 0 end
+    return HEADING_H + NM.db.hoverTargets * (style.barHeight + style.barSpacing)
 end
 
 local function VisibleRows()
@@ -153,6 +177,13 @@ local function Build()
     bd.message:SetPoint("TOPRIGHT", -10, -16)
     bd.message:SetJustifyH("CENTER")
 
+    bd.targets = CreateFrame("Frame", nil, bd)
+    bd.targets.heading = bd.targets:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    bd.targets.heading:SetPoint("TOPLEFT", 4, -5)
+    bd.targets.heading:SetText("Top targets")
+    bd.targets.note = bd.targets:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    bd.targets.note:SetPoint("TOPLEFT", 4, -HEADING_H - 2)
+
     NM.InstallMove(bd, { label = "the breakdown window", handle = header })
     -- HookScript, never SetScript: nugsMove has already hooked OnHide to end a move
     -- left running, and a SetScript here would silently throw that away.
@@ -161,8 +192,9 @@ local function Build()
     bd:Hide()
 end
 
-local function ApplyChrome()
+local function ApplyChrome(view)
     local style = Style()
+    local th = TargetsHeight(style, view)
     local c = style.bgColor
     -- A touch more opaque than the meter: this window holds a lot of small text.
     bd.bg:SetColorTexture(c[1], c[2], c[3], math.max(c[4] or 1, 0.88))
@@ -173,7 +205,15 @@ local function ApplyChrome()
     bd.header:SetPoint("TOPRIGHT", -b, -b)
     bd.body:ClearAllPoints()
     bd.body:SetPoint("TOPLEFT", 4 + b, -(HEADER_H + 4 + b))
-    bd.body:SetPoint("BOTTOMRIGHT", -4 - b, 4 + b)
+    bd.body:SetPoint("BOTTOMRIGHT", -4 - b, 4 + b + th)
+    bd:SetHeight(H + th)
+    bd.targets:SetShown(th > 0)
+    bd.targets:ClearAllPoints()
+    bd.targets:SetPoint("BOTTOMLEFT", 4 + b, 4 + b)
+    bd.targets:SetPoint("BOTTOMRIGHT", -4 - b, 4 + b)
+    bd.targets:SetHeight(math.max(th, 1))
+    NM.ApplyFont(bd.targets.heading, style)
+    bd.targets.heading:SetTextColor(1, 0.84, 0.42)
     NM.ApplyFont(bd.title, style, (style.headerFontSize or 11) + 1, style.headerFont)
     bd.title:SetTextColor(1, 0.84, 0.42)
     local hc = style.headerColor
@@ -188,17 +228,106 @@ local function Message(text)
     bd.message:Show()
 end
 
-local function SpellLine(row, spell, showCreature)
+-- Who the hit was about, on the views where that is somebody else: the attacker on
+-- Damage Taken, the player on Enemy Damage Taken. nil when the game does not say.
+local function OtherUnit(spell)
+    local by = spell.combatSpellDetails
+    local unit = by and by.unitName
+    if unit ~= nil and (NM.IsSecret(unit) or unit ~= "") then return unit end
+    return spell.creatureName
+end
+
+local function SpellLine(row, spell, namesOther)
     local id = spell.spellID
     local tex = id and C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)
     if tex then row.icon:SetTexture(tex) else row.icon:SetTexture(134400) end  -- question mark
     local name = id and C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)
     if not name then name = "Melee" end
-    local creature = spell.creatureName
-    if showCreature and creature and (NM.IsSecret(creature) or creature ~= "") then
-        row.name:SetFormattedText("%s |cff9a9a9a- %s|r", name, creature)
+    -- Everywhere else the only name worth adding is a pet's, on its own abilities.
+    -- Not while it is secret: an empty one cannot be told from a real one.
+    local other
+    if namesOther then other = OtherUnit(spell) else other = NM.Plain(spell.creatureName) end
+    if other ~= nil and (NM.IsSecret(other) or other ~= "") then
+        row.name:SetFormattedText("%s |cff9a9a9a- %s|r", name, other)
     else
         row.name:SetText(name)
+    end
+end
+
+function NM.FillSpellRow(row, spell, source, view, style, plainTotal, class)
+    SpellLine(row, spell, view.namesOther)
+    if style.barColorMode == "custom" then
+        local c = style.barColor
+        row.bar:SetStatusBarColor(c[1], c[2], c[3], style.barAlpha)
+    else
+        local r, g, b = NM.ClassColor(class)
+        row.bar:SetStatusBarColor(r, g, b, style.barAlpha)
+    end
+    NM.SetBar(row.bar, false, source.maxAmount, spell.totalAmount)
+    NM.SetValueText(row.value, style, view, spell, plainTotal)
+    row.name:SetTextColor(1, 1, 1)
+    row:Show()
+end
+
+-- What percentages are worked out against, or nil while they cannot be.
+function NM.SourceTotal(source)
+    if NM.IsSecret(source.maxAmount) then return nil end
+    return NM.Plain(source.totalAmount)
+end
+
+-- An enemy a player hit, or a player who hit an enemy: a name, a bar against the
+-- biggest one, and the share of `total`.
+function NM.FillUnitRow(row, unit, biggest, total, view, style)
+    local class = unit.classFilename
+    if class == "" then class = nil end
+    local hasIcon = class and NM.SetIcon(row.icon, style.icon, unit, ANY_ICON)
+    row.icon:SetShown(hasIcon)
+    row.icon:SetWidth(hasIcon and style.barHeight or 0.001)
+    if class then
+        local r, g, b = NM.ClassColor(class)
+        row.bar:SetStatusBarColor(r, g, b, style.barAlpha)
+    else
+        row.bar:SetStatusBarColor(TARGET_COLOR[1], TARGET_COLOR[2], TARGET_COLOR[3], style.barAlpha)
+    end
+    NM.SetBar(row.bar, false, biggest, unit.totalAmount)
+    NM.SetValueText(row.value, style, view, unit, total)
+    row.name:SetText(NM.DisplayName(style, unit.name))
+    row.name:SetTextColor(1, 1, 1)
+    row:Show()
+end
+
+local function RenderTargets(source, view)
+    local style = Style()
+    local who, seg = state.who, state.meter.cfg.segment
+    -- Opened mid-fight, the name is still the hidden one. Look it up again: targets
+    -- are found by name.
+    if NM.IsSecret(who.name) then
+        local session = NM.Data.Read(seg, state.meter.cfg.view)
+        local src = session and NM.Data.Find(session, who)
+        if src then who.name = src.name end
+    end
+    local list, reason = NM.Data.Targets(seg, who.name)
+    if list and #list == 0 then reason = "None recorded." end
+    bd.targets.note:SetText(reason or "")
+
+    local step = style.barHeight + style.barSpacing
+    local total = source and NM.SourceTotal(source) or nil
+    for i = 1, math.max(NM.db.hoverTargets, #targetRows) do
+        local unit = list and i <= NM.db.hoverTargets and list[i]
+        local row = targetRows[i]
+        if unit then
+            if not row then
+                row = NM.CreateDetailRow(bd.targets)
+                NM.StyleDetailRow(row, style)
+                targetRows[i] = row
+            end
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 0, -HEADING_H - (i - 1) * step)
+            row:SetPoint("TOPRIGHT", 0, -HEADING_H - (i - 1) * step)
+            NM.FillUnitRow(row, unit, list[1].totalAmount, total, view, style)
+        elseif row then
+            row:Hide()
+        end
     end
 end
 
@@ -210,26 +339,12 @@ local function RenderSpells(source, view)
 
     local n = LayoutRows()
     state.offset = math.max(0, math.min(state.offset or 0, #spells - n))
-    local plainTotal = NM.Plain(source.totalAmount)
-    if plainTotal and NM.IsSecret(source.maxAmount) then plainTotal = nil end
-    local showCreature = view.type == ((Enum and Enum.DamageMeterType and Enum.DamageMeterType.DamageTaken) or 7)
-                      or view.type == ((Enum and Enum.DamageMeterType and Enum.DamageMeterType.AvoidableDamageTaken) or 8)
-    local r, g, b = NM.ClassColor(state.who and state.who.class)
+    local plainTotal = NM.SourceTotal(source)
 
     for i, row in ipairs(rows) do
         local spell = (i <= n) and spells[state.offset + i]
         if spell then
-            SpellLine(row, spell, showCreature)
-            if style.barColorMode == "custom" then
-                local c = style.barColor
-                row.bar:SetStatusBarColor(c[1], c[2], c[3], style.barAlpha)
-            else
-                row.bar:SetStatusBarColor(r, g, b, style.barAlpha)
-            end
-            NM.SetBar(row.bar, false, source.maxAmount, spell.totalAmount)
-            NM.SetValueText(row.value, style, view, spell, plainTotal)
-            row.name:SetTextColor(1, 1, 1)
-            row:Show()
+            NM.FillSpellRow(row, spell, source, view, style, plainTotal, state.who and state.who.class)
         else
             row:Hide()
         end
@@ -237,18 +352,41 @@ local function RenderSpells(source, view)
 end
 
 -- The death recap: newest hit first, the bar showing health left after it.
-local function RenderRecap(recapID)
-    local style = Style()
+-- Returns the hits and the full health, or nil and the reason.
+function NM.DeathRecap(recapID)
     local api = _G.C_DeathRecap
     if not (api and api.GetRecapEvents and recapID and recapID ~= 0) then
-        return Message("No death recap for this one.")
+        return nil, "No death recap for this one."
     end
     local ok, events = pcall(api.GetRecapEvents, recapID)
     if not ok or type(events) ~= "table" or #events == 0 then
-        return Message("The death recap is not available yet.")
+        return nil, "The death recap is not available yet."
     end
     local okMax, maxHP = pcall(api.GetRecapMaxHealth, recapID)
-    if not okMax then maxHP = nil end
+    return events, okMax and maxHP or nil
+end
+
+function NM.FillRecapRow(row, e, isKillingHit, maxHP, style)
+    SpellLine(row, { spellID = e.spellId, creatureName = e.sourceName }, true)
+    if isKillingHit then
+        row.bar:SetStatusBarColor(0.85, 0.15, 0.15, style.barAlpha)
+    else
+        row.bar:SetStatusBarColor(0.55, 0.20, 0.20, style.barAlpha)
+    end
+    NM.SetBar(row.bar, false, maxHP or 1, e.currentHP or 0)
+    if e.amount ~= nil then
+        row.value:SetFormattedText("-%s", NM.FormatNumber(style, e.amount))
+    else
+        row.value:SetText("")
+    end
+    row.name:SetTextColor(1, 1, 1)
+    row:Show()
+end
+
+local function RenderRecap(recapID)
+    local style = Style()
+    local events, maxHP = NM.DeathRecap(recapID)
+    if not events then return Message(maxHP) end
     bd.message:Hide()
 
     local n = LayoutRows()
@@ -256,20 +394,7 @@ local function RenderRecap(recapID)
     for i, row in ipairs(rows) do
         local e = (i <= n) and events[state.offset + i]
         if e then
-            SpellLine(row, { spellID = e.spellId, creatureName = e.sourceName }, true)
-            if (state.offset + i) == 1 then
-                row.bar:SetStatusBarColor(0.85, 0.15, 0.15, style.barAlpha)
-            else
-                row.bar:SetStatusBarColor(0.55, 0.20, 0.20, style.barAlpha)
-            end
-            NM.SetBar(row.bar, false, maxHP or 1, e.currentHP or 0)
-            if e.amount ~= nil then
-                row.value:SetFormattedText("-%s", NM.FormatNumber(style, e.amount))
-            else
-                row.value:SetText("")
-            end
-            row.name:SetTextColor(1, 1, 1)
-            row:Show()
+            NM.FillRecapRow(row, e, (state.offset + i) == 1, maxHP, style)
         else
             row:Hide()
         end
@@ -281,7 +406,7 @@ function NM.RefreshBreakdown()
     local m, who = state.meter, state.who
     local view = NM.ViewInfo(m.cfg.view)
 
-    ApplyChrome()
+    ApplyChrome(view)
     local cr, cg, cb = NM.ClassColor(who.class)
     bd.title:SetTextColor(cr, cg, cb)
     bd.title:SetText(who.name or "?")
@@ -297,6 +422,7 @@ function NM.RefreshBreakdown()
     end
 
     local source, reason = NM.Data.Breakdown(m.cfg.segment, m.cfg.view, who)
+    if view.targets then RenderTargets(source, view) end
     if not source then return Message(reason) end
     bd.title:SetText(who.name or "?")
     RenderSpells(source, view)
@@ -307,11 +433,16 @@ function NM.ScrollBreakdown(delta)
     NM.RefreshBreakdown()
 end
 
+-- Whether the window is open on this player, from this meter.
+function NM.BreakdownShows(m, who)
+    return bd ~= nil and bd:IsShown() and state.meter == m and state.who ~= nil and who ~= nil
+       and state.who.index == who.index and state.who.guid == who.guid
+end
+
 function NM.OpenBreakdown(m, who)
     if not bd then Build() end
     -- Clicking the player already shown closes it, like any toggle.
-    if bd:IsShown() and state.meter == m and state.who and who
-       and state.who.index == who.index and state.who.guid == who.guid then
+    if NM.BreakdownShows(m, who) then
         bd:Hide()
         return
     end

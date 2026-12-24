@@ -252,6 +252,21 @@ function Data.Find(session, who)
     return nil
 end
 
+-- One source's table for a segment and view, or nil. The ids must be plain.
+local function ReadSource(seg, viewType, guid, cid)
+    local api = API()
+    if not guid and not cid then return nil end
+    local ok, result
+    if seg == "current" then
+        ok, result = pcall(api.GetCombatSessionSourceFromType, CURRENT, viewType, guid, cid)
+    elseif seg == "overall" then
+        ok, result = pcall(api.GetCombatSessionSourceFromType, OVERALL, viewType, guid, cid)
+    elseif type(seg) == "number" and api.GetCombatSessionSourceFromID then
+        ok, result = pcall(api.GetCombatSessionSourceFromID, seg, viewType, guid, cid)
+    end
+    return ok and type(result) == "table" and result or nil
+end
+
 -- Spell breakdown for one row. Returns the source table, or nil and the reason.
 function Data.Breakdown(seg, viewType, who)
     local api = API()
@@ -281,16 +296,220 @@ function Data.Breakdown(seg, viewType, who)
                     or "No spell detail for this row."
     end
 
-    local ok, result
-    if seg == "current" then
-        ok, result = pcall(api.GetCombatSessionSourceFromType, CURRENT, viewType, guid, cid)
-    elseif seg == "overall" then
-        ok, result = pcall(api.GetCombatSessionSourceFromType, OVERALL, viewType, guid, cid)
-    elseif type(seg) == "number" and api.GetCombatSessionSourceFromID then
-        ok, result = pcall(api.GetCombatSessionSourceFromID, seg, viewType, guid, cid)
-    end
-    if ok and type(result) == "table" then return result end
+    local result = ReadSource(seg, viewType, guid, cid)
+    if result then return result end
     return nil, "No spell detail for this fight."
+end
+
+--------------------------------------------------------------------------------
+-- Who hit what
+--
+-- The game keeps no list of targets per player. It does keep, for every enemy, who
+-- damaged it (the Enemy Damage Taken view), so a player's targets are that table
+-- turned round: every enemy is read once and its damage filed under each attacker.
+--
+-- That is matching names and adding numbers up, which a secret value refuses, so
+-- targets exist only once the fight is over. Nothing built from secret data is kept.
+--
+-- The turned-round table is built for everybody at once, so moving down the list of
+-- players costs nothing after the first. While other people's fights keep the data
+-- changing it is rebuilt at most every TARGET_REUSE seconds.
+--
+-- WHICH ABILITIES. For each enemy the game gives one line per attacker, holding the
+-- whole of their damage to it, with a spell id of 0 (measured on Forever by another
+-- author, and what the other meters read on retail). So "which abilities did I use on
+-- this one" is not in the data. AbilitiesOn answers it only where it follows from what
+-- is: in a fight where a player hit a single enemy, everything they did was to it. If
+-- the lines ever do carry spell ids, those are used instead.
+--------------------------------------------------------------------------------
+local T = (Enum and Enum.DamageMeterType) or {}
+local DAMAGE_DONE = T.DamageDone or 0
+local ENEMY_TAKEN = T.EnemyDamageTaken or 10
+local TARGET_REUSE = 1
+local maps = {}     -- segment -> { map, at, stale }
+
+-- New data: rebuild when next asked. `drop` forgets everything, for a fight starting
+-- or ending and for a reset. `sessionID` is the past fight that changed, 0 for none of
+-- them; without it any of them may have.
+function Data.TargetsChanged(drop, sessionID)
+    if drop then wipe(maps) return end
+    for seg, m in pairs(maps) do
+        if type(seg) ~= "number" or sessionID == nil or seg == sessionID then m.stale = true end
+    end
+end
+
+local function File(list, name, spell, class, icon)
+    local e = list[name]
+    if not e then
+        e = { name = name, classFilename = class, specIconID = icon, totalAmount = 0, amountPerSecond = 0 }
+        list[name] = e
+        list[#list + 1] = e
+    end
+    e.totalAmount = e.totalAmount + (NM.Plain(spell.totalAmount) or 0)
+    e.amountPerSecond = e.amountPerSecond + (NM.Plain(spell.amountPerSecond) or 0)
+    return e
+end
+
+-- One line per ability, a pet's kept apart from its owner's.
+local function FileSpell(list, spell)
+    local id, pet = NM.Plain(spell.spellID), NM.Plain(spell.creatureName) or ""
+    if not id then return end
+    local e = File(list, id .. ":" .. pet, spell)
+    e.spellID, e.creatureName = id, pet
+end
+
+local function BiggestFirst(a, b)
+    if a.totalAmount ~= b.totalAmount then return a.totalAmount > b.totalAmount end
+    return a.name < b.name
+end
+
+local function PlainName(v)
+    v = NM.Plain(v)
+    return v ~= "" and v or nil
+end
+
+-- pet name -> its owner's name, from the pet names on everybody's own spells. A name
+-- two players' pets share belongs to neither: better left out than given to the
+-- wrong one.
+local function PetOwners(seg, session)
+    local owners = {}
+    for _, src in ipairs(session and session.combatSources or {}) do
+        local source = ReadSource(seg, DAMAGE_DONE, PlainName(src.sourceGUID), NM.Plain(src.sourceCreatureID))
+        for _, spell in ipairs(source and source.combatSpells or {}) do
+            local pet = PlainName(spell.creatureName)
+            if pet then
+                if owners[pet] == nil then owners[pet] = src.name
+                elseif owners[pet] ~= src.name then owners[pet] = false end
+            end
+        end
+    end
+    return owners
+end
+
+local function BuildTargets(seg)
+    local enemies = Data.Read(seg, ENEMY_TAKEN)
+    local damage = Data.Read(seg, DAMAGE_DONE)
+    if not (Data.IsPlain(enemies) and Data.IsPlain(damage)) then return nil end
+
+    local map, owners = {}, nil
+    for _, src in ipairs(damage.combatSources or {}) do
+        local name = PlainName(src.name)
+        if name then map[name] = {} end
+    end
+    -- What the rows looked like, for /nmeter probe: how many named a player, how many
+    -- a pet, and how many nobody could be found for.
+    local seen = { player = 0, pet = 0, unknown = 0 }
+    for _, enemy in ipairs(enemies.combatSources or {}) do
+        local enemyName = PlainName(enemy.name)
+        local source = enemyName and ReadSource(seg, ENEMY_TAKEN, PlainName(enemy.sourceGUID),
+                                                NM.Plain(enemy.sourceCreatureID))
+        for _, spell in ipairs(source and source.combatSpells or {}) do
+            local by = spell.combatSpellDetails
+            local name = by and PlainName(by.unitName)
+            if name then
+                local kind = "player"
+                if not map[name] then
+                    owners = owners or PetOwners(seg, damage)
+                    name = owners[name] or nil
+                    kind = name and "pet" or "unknown"
+                end
+                seen[kind] = seen[kind] + 1
+                if name and map[name] then
+                    local target = File(map[name], enemyName, spell)
+                    local id = NM.Plain(spell.spellID)
+                    if id and id ~= 0 then
+                        target.spells = target.spells or {}
+                        FileSpell(target.spells, spell)
+                        seen.spellIDs = (seen.spellIDs or 0) + 1
+                    end
+                end
+            end
+        end
+    end
+    for _, list in pairs(map) do table.sort(list, BiggestFirst) end
+    if NM.db.probe then NM.db.probe.targets = seen end
+    return map
+end
+
+-- player name -> their targets, for one segment; nil while the game hides names.
+local function TargetMap(seg)
+    local m, now = maps[seg], GetTime()
+    if not m or (m.stale and now - m.at >= TARGET_REUSE) then
+        local map = BuildTargets(seg)
+        m = map and { map = map, at = now } or nil
+        maps[seg] = m
+    end
+    return m and m.map
+end
+
+-- One player's targets, biggest first (possibly none), or nil and the reason.
+function Data.Targets(seg, playerName)
+    local name = NM.Plain(playerName)
+    if not name then return nil, "Shows as soon as the fight ends." end
+    local map = TargetMap(seg)
+    if not map then return nil, "Shows as soon as the fight ends." end
+    return map[name] or {}
+end
+
+-- One player's line for one enemy, or nil.
+function Data.TargetOf(seg, playerName, targetName)
+    for _, target in ipairs(Data.Targets(seg, playerName) or {}) do
+        if target.name == targetName then return target end
+    end
+end
+
+-- A player's damage table, by name.
+function Data.DamageSource(seg, playerName)
+    local session = Data.Read(seg, DAMAGE_DONE)
+    for _, src in ipairs(session and session.combatSources or {}) do
+        if NM.Plain(src.name) == playerName then
+            return ReadSource(seg, DAMAGE_DONE, PlainName(src.sourceGUID), NM.Plain(src.sourceCreatureID))
+        end
+    end
+end
+
+-- What a player used on one enemy, biggest first, and how much of their damage to it
+-- that accounts for: 0 when nothing can be said. See WHICH ABILITIES above.
+function Data.AbilitiesOn(seg, playerName, targetName)
+    local target = Data.TargetOf(seg, playerName, targetName)
+    if not target then return {}, 0 end
+    local list, covered = {}, 0
+    if target.spells then
+        for i, spell in ipairs(target.spells) do list[i] = spell end
+        table.sort(list, BiggestFirst)
+        return list, target.totalAmount
+    end
+
+    local function AddFight(fight)
+        local map = TargetMap(fight)
+        local hit = map and map[playerName]
+        if not hit or #hit ~= 1 or hit[1].name ~= targetName then return end
+        local source = Data.DamageSource(fight, playerName)
+        local total = source and NM.Plain(source.totalAmount)
+        -- The enemy must account for all of it: damage to something the game does not
+        -- list as an enemy would otherwise be passed off as damage to this one.
+        if not total or total <= 0 or math.abs(total - hit[1].totalAmount) > total * 0.01 then return end
+        for _, spell in ipairs(source.combatSpells or {}) do FileSpell(list, spell) end
+        covered = covered + hit[1].totalAmount
+    end
+    AddFight(seg)
+    if covered == 0 and seg == "overall" then
+        for _, s in ipairs(Data.Sessions()) do AddFight(s.sessionID) end
+    end
+    table.sort(list, BiggestFirst)
+    return list, math.min(covered, target.totalAmount)
+end
+
+-- The players who hit one enemy, biggest first, from that enemy's own breakdown.
+function Data.Attackers(source)
+    local list = {}
+    for _, spell in ipairs(source.combatSpells or {}) do
+        local by = spell.combatSpellDetails
+        local name = by and PlainName(by.unitName)
+        if name then File(list, name, spell, NM.Plain(by.unitClassFilename), by.specIconID) end
+    end
+    table.sort(list, BiggestFirst)
+    return list
 end
 
 --------------------------------------------------------------------------------

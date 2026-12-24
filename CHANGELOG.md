@@ -1,5 +1,15 @@
 # nugsMeter changelog
 
+## 0.5.0
+
+- **A new settings window.** Redrawn from scratch, with pages down the left and a live
+  preview of your meter on the right.
+- The preview is a real meter window with a sample fight in it, so every change shows
+  before you close the settings.
+- Settings that differ from their default show a small arrow when you point at them.
+  Click it to go back.
+- The right-click menus match the new look.
+
 ## 0.4.0
 
 - **Point at a player to see what they did.** Hovering a name shows their total, their top

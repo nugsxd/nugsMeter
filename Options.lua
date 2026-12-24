@@ -4,50 +4,37 @@
 -- Unauthorized copying, distribution, or modification is prohibited. See LICENSE.
 --------------------------------------------------------------------------------
 -- nugsMeter  -  Options.lua
--- One settings window: four tabs on the left, a live preview on the right.
+-- One settings window: four pages down the left, the settings in the middle, and a
+-- live preview on the right.
 --
--- The preview is a real meter window drawn from a sample fight with the look
--- being edited, so every change is seen the moment it is made - and on the real
--- windows too, which change along with it.
+-- The preview is a real meter window drawn from a sample fight with the look being
+-- edited, so every change is seen the moment it is made - and on the real windows too,
+-- which change along with it.
 --
--- Four tabs, no more: Windows (which windows, what each shows, where), Bars (the
--- look), Text (the words and numbers), Behaviour (when things happen). If a
--- setting does not obviously belong in one of those, it is probably not needed.
+-- Four pages, no more: Windows (which windows, what each shows, where), Bars (the
+-- look), Text (the words and numbers), Behaviour (when things happen). If a setting
+-- does not obviously belong in one of those, it is probably not needed.
 --
--- Widgets are the nugs family's own hand-rolled set (from nugsCastBars), not
--- Blizzard templates, which get renamed between expansions.
+-- This file says WHAT the settings are. How a row, a switch or a slider looks and works
+-- is nugsUI.lua's business, shared with the rest of the nugs addons.
 --------------------------------------------------------------------------------
 local ADDON_NAME, NM = ...
+local Kit = NM.Kit
 
+-- The family's own colours, for the few things drawn here by hand.
 local C = {
-    bg     = { 0.07, 0.07, 0.07, 0.96 },
-    header = { 0.10, 0.10, 0.10, 1.00 },
-    panel  = { 0.05, 0.05, 0.05, 0.90 },
-    input  = { 0.14, 0.14, 0.14, 1.00 },
-    btn    = { 0.16, 0.16, 0.16, 1.00 },
-    btnHi  = { 0.24, 0.24, 0.24, 1.00 },
     accent = { 0.35, 0.72, 1.00, 1.00 },
-    rowB   = { 1, 1, 1, 0.055 },
     text   = { 0.82, 0.82, 0.82 },
     faint  = { 0.50, 0.50, 0.50 },
     gold   = { 1.00, 0.84, 0.42 },
 }
 
-local ADDON_ICON = "Interface\\AddOns\\nugsMeter\\icon"
-local ARROW_TEX  = "Interface\\AddOns\\nugsMeter\\arrow"
-
-local WIDTH, HEIGHT = 860, 580
-local LEFT_W  = 480                  -- tab panels
-local COL_W   = LEFT_W - 46          -- one column inside the scroll
-local ROW_H   = 22
-local PREVIEW_MAX_W, PREVIEW_MAX_H = 320, 400
+local WIDTH, HEIGHT, SIDE_W = 1010, 650, 324
+local PREVIEW_MAX_W, PREVIEW_MAX_H = SIDE_W - 28, 430
 
 local window
-local panels, widgets, cols, scrolls = {}, {}, {}, {}
-local currentTab = "windows"
 local selectedId
-local sink                           -- the list newly built widgets register into
-local preview, previewHolder, editingLabel
+local preview, editingLabel, lockBtn
 
 --------------------------------------------------------------------------------
 -- What is being edited
@@ -61,8 +48,8 @@ local function SelectedConfig()
     return cfg
 end
 
--- The style the Bars and Text tabs write into: the selected window's own look if
--- it has one, otherwise the shared look every other window follows.
+-- The style the Bars and Text pages write into: the selected window's own look if it
+-- has one, otherwise the shared look every other window follows.
 local function EditStyle()
     local cfg = SelectedConfig()
     return (cfg and cfg.style) or NM.db.style
@@ -74,746 +61,148 @@ local function WindowName(cfg)
     return "Window " .. i
 end
 
--- After any change: restyle the real windows, then redraw this one.
-local function Changed()
-    NM.ApplyAllStyles()
-    NM.RefreshOptions()
-end
-
 --------------------------------------------------------------------------------
--- Widgets
+-- Short ways to say "this style setting" and "this general setting"
 --------------------------------------------------------------------------------
-local function Backdrop(frame, color, borderAlpha)
-    local bg = frame:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(unpack(color))
-    frame.bgTex = bg
-    if borderAlpha then
-        for _, p in ipairs({ { "TOPLEFT", "TOPRIGHT", "h" }, { "BOTTOMLEFT", "BOTTOMRIGHT", "h" },
-                             { "TOPLEFT", "BOTTOMLEFT", "v" }, { "TOPRIGHT", "BOTTOMRIGHT", "v" } }) do
-            local t = frame:CreateTexture(nil, "BORDER")
-            t:SetPoint(p[1]); t:SetPoint(p[2])
-            if p[3] == "h" then t:SetHeight(1) else t:SetWidth(1) end
-            t:SetColorTexture(0, 0, 0, borderAlpha)
-        end
-    end
-    return bg
+local function Style(key, row)
+    row.get = function() return EditStyle()[key] end
+    row.set = function(v) EditStyle()[key] = v end
+    row.default = function() return NM.STYLE_DEFAULTS[key] end
+    return row
 end
 
-local function Label(parent, text, template, color)
-    local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontNormalSmall")
-    fs:SetText(text)
-    fs:SetJustifyH("LEFT")
-    fs:SetTextColor(unpack(color or C.text))
-    return fs
+-- `after` runs once the setting is stored.
+local function General(key, row, after)
+    row.get = function() return NM.db[key] end
+    row.set = function(v)
+        NM.db[key] = v
+        if after then after() end
+    end
+    row.default = function() return NM.DEFAULTS[key] end
+    return row
 end
 
-local ARROW_COORDS = {
-    down  = { 1, 1, 1, 0, 0, 1, 0, 0 },
-    left  = { 1, 0, 0, 0, 1, 1, 0, 1 },
-    right = { 0, 1, 1, 1, 0, 0, 1, 0 },
-}
-
-local function Arrow(owner, facing, point, x)
-    local a = owner:CreateTexture(nil, "OVERLAY")
-    a:SetTexture(ARROW_TEX)
-    a:SetTexCoord(unpack(ARROW_COORDS[facing]))
-    a:SetSize(8, 8)
-    a:SetPoint(point, x, 0)
-    a:SetAlpha(0.8)
-    return a
-end
-
-local function Button(parent, text, w, h, onClick)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(w, h)
-    Backdrop(b, C.btn, 1)
-    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    b.text:SetPoint("CENTER")
-    b.text:SetText(text)
-    b.text:SetTextColor(unpack(C.text))
-    b:SetScript("OnEnter", function(self)
-        if self:IsEnabled() then self.bgTex:SetColorTexture(unpack(C.btnHi)) end
-        if self.tip then
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(self.tip, 0.85, 0.85, 0.85, true)
-            GameTooltip:Show()
-        end
-    end)
-    b:SetScript("OnLeave", function(self)
-        self.bgTex:SetColorTexture(unpack(C.btn))
-        GameTooltip:Hide()
-    end)
-    b:SetScript("OnClick", onClick)
-    b.SetLabel = function(self, t) self.text:SetText(t) end
-    b.SetGrey = function(self, grey)
-        self.text:SetTextColor(unpack(grey and C.faint or C.text))
-        if grey then self:Disable() else self:Enable() end
-    end
-    -- Arrows each side: this steps through values. One chevron: a list opens.
-    b.MarkAsCycle = function(self)
-        Arrow(self, "left", "LEFT", 5)
-        Arrow(self, "right", "RIGHT", -5)
-        self.text:ClearAllPoints()
-        self.text:SetPoint("LEFT", 16, 0)
-        self.text:SetPoint("RIGHT", -16, 0)
-        return self
-    end
-    b.MarkAsDropdown = function(self)
-        Arrow(self, "down", "RIGHT", -6)
-        self.text:ClearAllPoints()
-        self.text:SetPoint("LEFT", 6, 0)
-        self.text:SetPoint("RIGHT", -18, 0)
-        self.text:SetJustifyH("LEFT")
-        return self
-    end
-    return b
-end
-
-local function Check(parent, text, getter, setter, tooltip)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetHeight(ROW_H)
-    local box = CreateFrame("Frame", nil, b)
-    box:SetSize(14, 14)
-    box:SetPoint("LEFT", 0, 0)
-    Backdrop(box, C.input, 1)
-    local fill = box:CreateTexture(nil, "ARTWORK")
-    fill:SetPoint("TOPLEFT", 3, -3)
-    fill:SetPoint("BOTTOMRIGHT", -3, 3)
-    fill:SetColorTexture(unpack(C.accent))
-    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fs:SetPoint("LEFT", box, "RIGHT", 6, 0)
-    fs:SetPoint("RIGHT", b, "RIGHT", -4, 0)
-    fs:SetJustifyH("LEFT")
-    fs:SetText(text)
-    fs:SetTextColor(unpack(C.text))
-    b:SetScript("OnClick", function()
-        setter(not getter())
-        Changed()
-    end)
-    b:SetScript("OnEnter", function(self)
-        fs:SetTextColor(1, 1, 1)
-        if tooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:AddLine(text)
-            GameTooltip:AddLine(tooltip, 0.8, 0.8, 0.8, true)
-            GameTooltip:Show()
-        end
-    end)
-    b:SetScript("OnLeave", function()
-        fs:SetTextColor(unpack(C.text))
-        GameTooltip:Hide()
-    end)
-    b.Refresh = function() fill:SetShown(getter() and true or false) end
-    sink[#sink + 1] = b
-    return b
-end
-
--- Title on the left, typeable value on the right, bar underneath. Typing commits
--- on Enter and on losing focus, clamped to the slider's own range.
-local sliderIndex = 0
-local function Slider(parent, title, minV, maxV, step, getter, setter, fmt)
-    sliderIndex = sliderIndex + 1
-    local name = "nugsMeterSlider" .. sliderIndex
-    fmt = fmt or "%.2f"
-    local holder = CreateFrame("Frame", nil, parent)
-    holder:SetHeight(40)
-
-    local titleFS = Label(holder, title, "GameFontNormalSmall")
-    titleFS:SetPoint("TOPLEFT", 0, 0)
-
-    local valueBox = CreateFrame("EditBox", nil, holder)
-    valueBox:SetPoint("TOPRIGHT", 0, 2)
-    valueBox:SetSize(56, 18)
-    valueBox:SetAutoFocus(false)
-    valueBox:SetFontObject("GameFontHighlightSmall")
-    valueBox:SetJustifyH("RIGHT")
-    valueBox:SetTextInsets(4, 4, 0, 0)
-    valueBox:SetTextColor(unpack(C.accent))
-    Backdrop(valueBox, C.input, 1)
-
-    local function Round(v)
-        return tonumber(string.format("%.4f", math.floor(v / step + 0.5) * step))
-    end
-
-    local sl
-    local ok = pcall(function() sl = CreateFrame("Slider", name, holder, "OptionsSliderTemplate") end)
-    if not ok or not sl then
-        sl = CreateFrame("Slider", name, holder)
-        sl:SetOrientation("HORIZONTAL")
-        local track = sl:CreateTexture(nil, "BACKGROUND")
-        track:SetPoint("LEFT"); track:SetPoint("RIGHT")
-        track:SetHeight(4)
-        track:SetColorTexture(0.25, 0.25, 0.25, 1)
-        sl:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-    end
-    sl:SetPoint("TOPLEFT", 2, -18)
-    sl:SetPoint("TOPRIGHT", -2, -18)
-    sl:SetHeight(16)
-    sl:SetMinMaxValues(minV, maxV)
-    sl:SetValueStep(step)
-    if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
-    for _, suffix in ipairs({ "Low", "High", "Text" }) do
-        local fs = sl[suffix] or _G[name .. suffix]
-        if type(fs) == "table" and fs.SetText then fs:SetText("") end
-    end
-
-    local applying = false
-    local function ShowValue(v)
-        if not valueBox:HasFocus() then
-            valueBox:SetText(string.format(fmt, v))
-            valueBox:SetCursorPosition(0)
-        end
-    end
-
-    sl:SetScript("OnValueChanged", function(_, value)
-        if applying then return end
-        value = Round(value)
-        setter(value)
-        ShowValue(value)
-        Changed()
-    end)
-
-    local function CommitTyped(text)
-        -- The box shows its unit, so a number typed in front of one counts.
-        local n = tonumber(text) or tonumber(text:match("^%s*(-?%d*%.?%d+)"))
-        if text == string.format(fmt, getter() or 0) then n = nil end
-        -- Nothing to do when it already matches: losing focus fires this too, and
-        -- re-applying the box over a value just dragged would undo the drag.
-        if n and math.abs(n - (getter() or 0)) < 1e-6 then n = nil end
-        if n then
-            if n < minV then n = minV elseif n > maxV then n = maxV end
-            setter(Round(n))
-            Changed()
-        end
-        valueBox:SetText(string.format(fmt, getter()))
-        valueBox:SetCursorPosition(0)
-    end
-    valueBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    valueBox:SetScript("OnEscapePressed", function(self)
-        self:SetText(string.format(fmt, getter()))
-        self:ClearFocus()
-    end)
-    valueBox:SetScript("OnEditFocusLost", function(self) CommitTyped(self:GetText()) end)
-
-    holder.Refresh = function()
-        applying = true
-        local v = getter()
-        sl:SetValue(v)
-        ShowValue(v)
-        applying = false
-    end
-    holder.SetGrey = function(_, grey)
-        titleFS:SetTextColor(unpack(grey and C.faint or C.text))
-        if grey then sl:Disable(); valueBox:Disable() else sl:Enable(); valueBox:Enable() end
-        sl:SetAlpha(grey and 0.4 or 1)
-    end
-    sink[#sink + 1] = holder
-    return holder
-end
-
--- Click to step through a few values. Options are { key, label }.
-local function Choice(parent, prefix, options, getter, setter)
-    local holder = CreateFrame("Frame", nil, parent)
-    holder:SetHeight(ROW_H + 2)
-    local btn = Button(holder, "", 100, ROW_H, function()
-        local index = 1
-        for i, o in ipairs(options) do if o.key == getter() then index = i end end
-        setter(options[(index % #options) + 1].key)
-        Changed()
-    end)
-    btn:MarkAsCycle()
-    btn:SetPoint("LEFT", 0, 0)
-    btn:SetPoint("RIGHT", 0, 0)
-    holder.Refresh = function()
-        local text = tostring(getter())
-        for _, o in ipairs(options) do if o.key == getter() then text = o.label end end
-        btn:SetLabel(prefix .. ": " .. text)
-    end
-    sink[#sink + 1] = holder
-    return holder
-end
-
--- A button that opens a list. `items()` returns menu items for NM.Menu.
-local function Dropdown(parent, labelFn, items)
-    local holder = CreateFrame("Frame", nil, parent)
-    holder:SetHeight(ROW_H + 2)
-    local btn
-    btn = Button(holder, "", 100, ROW_H, function() NM.Menu.Open(btn, items()) end)
-    btn:MarkAsDropdown()
-    btn:SetPoint("LEFT", 0, 0)
-    btn:SetPoint("RIGHT", 0, 0)
-    holder.Refresh = function() btn:SetLabel(labelFn()) end
-    sink[#sink + 1] = holder
-    return holder
-end
-
-local function MediaDropdown(parent, kind, prefix, getter, setter)
-    return Dropdown(parent,
-        function() return prefix .. ": " .. tostring(getter()) end,
-        function()
-            local list = (kind == "font") and NM.FontList() or NM.TextureList()
-            local out = {}
-            for _, e in ipairs(list) do
-                out[#out + 1] = {
-                    text = e.name, checked = (e.name == getter()),
-                    texture = (kind ~= "font") and e.path or nil,
-                    font = (kind == "font") and e.path or nil,
-                    func = function() setter(e.name); Changed() end,
-                }
-            end
-            return out
-        end)
-end
-
--- The picker calls these from its own OK and Cancel buttons and only closes itself
--- AFTER they return. An error in one would leave the picker stuck open with OK and
--- Cancel doing nothing, so the error is reported and the picker still closes.
-local function Safely(fn, ...)
-    local ok, err = pcall(fn, ...)
-    if not ok then
-        local handler = geterrorhandler and geterrorhandler()
-        if handler then handler(err) end
-    end
-end
-
-local function ShowColorPicker(r, g, b, a, hasAlpha, apply)
-    local function currentAlpha()
-        if ColorPickerFrame.GetColorAlpha then
-            local ok, v = pcall(ColorPickerFrame.GetColorAlpha, ColorPickerFrame)
-            if ok and type(v) == "number" then return v end
-        end
-        if _G.OpacitySliderFrame then return 1 - _G.OpacitySliderFrame:GetValue() end
-        return a or 1
-    end
-    local function onChange()
-        local nr, ng, nb = ColorPickerFrame:GetColorRGB()
-        Safely(apply, nr, ng, nb, hasAlpha and currentAlpha() or a)
-    end
-    local info = {
-        r = r, g = g, b = b,
-        hasOpacity = hasAlpha,
-        opacity    = hasAlpha and (a or 1) or nil,
-        swatchFunc = onChange,
-        opacityFunc = onChange,
-        cancelFunc = function() Safely(apply, r, g, b, a) end,
-    }
-    if ColorPickerFrame.SetupColorPickerAndShow then
-        ColorPickerFrame:SetupColorPickerAndShow(info)
+-- A dropdown of textures or fonts, showing the one chosen.
+local function Media(kind, key, row)
+    row = Style(key, row)
+    row.text = function() return tostring(row.get()) end
+    if kind == "font" then
+        row.font = function() return NM.FontPath(row.get()) end
     else
-        ColorPickerFrame.func        = info.swatchFunc
-        ColorPickerFrame.opacityFunc = info.opacityFunc
-        ColorPickerFrame.cancelFunc  = info.cancelFunc
-        ColorPickerFrame.hasOpacity  = hasAlpha
-        ColorPickerFrame.opacity     = hasAlpha and (1 - (a or 1)) or nil
-        ColorPickerFrame:SetColorRGB(r, g, b)
-        ColorPickerFrame:Hide()
-        ColorPickerFrame:Show()
+        row.texture = function() return NM.TexturePath(row.get()) end
     end
-end
-
--- `getter` returns the colour table itself, which is edited in place.
-local function Swatch(parent, text, getter, hasAlpha)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetHeight(ROW_H)
-    -- A light frame around the colour, so a black or see-through colour still reads
-    -- as a box you can click rather than a hole in the panel. Under the colour sits
-    -- a half-light, half-dark backing, which is what makes transparency visible.
-    local well = CreateFrame("Frame", nil, b)
-    well:SetSize(34, 16)
-    well:SetPoint("LEFT", 0, 0)
-    local edges = {}
-    for _, p in ipairs({ { "TOPLEFT", "TOPRIGHT", "h" }, { "BOTTOMLEFT", "BOTTOMRIGHT", "h" },
-                         { "TOPLEFT", "BOTTOMLEFT", "v" }, { "TOPRIGHT", "BOTTOMRIGHT", "v" } }) do
-        local t = well:CreateTexture(nil, "BORDER")
-        t:SetPoint(p[1]); t:SetPoint(p[2])
-        if p[3] == "h" then t:SetHeight(1) else t:SetWidth(1) end
-        t:SetColorTexture(0.62, 0.62, 0.62, 1)
-        edges[#edges + 1] = t
-    end
-    local gap = well:CreateTexture(nil, "BACKGROUND")
-    gap:SetPoint("TOPLEFT", 1, -1)
-    gap:SetPoint("BOTTOMRIGHT", -1, 1)
-    gap:SetColorTexture(0, 0, 0, 1)
-    local light = well:CreateTexture(nil, "BACKGROUND", nil, 1)
-    light:SetPoint("TOPLEFT", 2, -2)
-    light:SetPoint("BOTTOMRIGHT", well, "BOTTOM", 0, 2)
-    light:SetColorTexture(0.78, 0.78, 0.78, 1)
-    local dark = well:CreateTexture(nil, "BACKGROUND", nil, 1)
-    dark:SetPoint("TOPLEFT", well, "TOP", 0, -2)
-    dark:SetPoint("BOTTOMRIGHT", -2, 2)
-    dark:SetColorTexture(0.30, 0.30, 0.30, 1)
-    local fill = well:CreateTexture(nil, "ARTWORK")
-    fill:SetPoint("TOPLEFT", 2, -2)
-    fill:SetPoint("BOTTOMRIGHT", -2, 2)
-    local function Edge(r, g, bl) for _, t in ipairs(edges) do t:SetColorTexture(r, g, bl, 1) end end
-    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fs:SetPoint("LEFT", well, "RIGHT", 8, 0)
-    fs:SetText(text)
-    fs:SetTextColor(unpack(C.text))
-    b:SetScript("OnClick", function()
-        local c = getter()
-        ShowColorPicker(c[1], c[2], c[3], c[4] or 1, hasAlpha, function(r, g, b2, a)
-            local t = getter()
-            t[1], t[2], t[3] = r, g, b2
-            if hasAlpha then t[4] = a end
-            Changed()
-        end)
-    end)
-    b:SetScript("OnEnter", function(self)
-        fs:SetTextColor(1, 1, 1)
-        Edge(C.accent[1], C.accent[2], C.accent[3])
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(text)
-        GameTooltip:AddLine("Click to choose a colour.", 0.8, 0.8, 0.8)
-        GameTooltip:Show()
-    end)
-    b:SetScript("OnLeave", function()
-        fs:SetTextColor(unpack(C.text))
-        Edge(0.62, 0.62, 0.62)
-        GameTooltip:Hide()
-    end)
-    b.Refresh = function()
-        local c = getter()
-        fill:SetColorTexture(c[1], c[2], c[3], hasAlpha and (c[4] or 1) or 1)
-    end
-    sink[#sink + 1] = b
-    return b
-end
-
--- A picture behind the window. Addons cannot browse for files or upload them, so
--- the player puts the file in a folder and types its name here. The status line
--- under the box reports what the game answered when asked to load it.
-local function ImageInput(parent, getter, setter)
-    local holder = CreateFrame("Frame", nil, parent)
-    holder:SetHeight(64)
-
-    local title = Label(holder, "Background picture", "GameFontNormalSmall")
-    title:SetPoint("TOPLEFT", 0, 0)
-
-    local box = CreateFrame("EditBox", nil, holder)
-    box:SetPoint("TOPLEFT", 0, -16)
-    box:SetPoint("TOPRIGHT", -58, -16)
-    box:SetHeight(20)
-    box:SetAutoFocus(false)
-    box:SetFontObject("GameFontHighlightSmall")
-    box:SetTextInsets(6, 6, 0, 0)
-    box:SetMaxLetters(200)
-    Backdrop(box, C.input, 1)
-
-    local clear = Button(holder, "Clear", 52, 20, function()
-        setter("")
-        box:SetText("")
-        box:ClearFocus()
-        Changed()
-    end)
-    clear:SetPoint("LEFT", box, "RIGHT", 6, 0)
-
-    local status = Label(holder, "", "GameFontDisableSmall", C.faint)
-    status:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 2, -4)
-    status:SetPoint("RIGHT", 0, 0)
-    status:SetJustifyH("LEFT")
-    status:SetWordWrap(true)
-
-    -- A hidden texture to ask the game about the file, so the answer does not depend
-    -- on any window being on screen.
-    local probe = holder:CreateTexture(nil, "BACKGROUND")
-    probe:SetSize(1, 1)
-    probe:Hide()
-
-    local function Commit(text)
-        if text ~= (getter() or "") then
-            setter(text)
-            Changed()
+    row.items = function()
+        local out = {}
+        for _, e in ipairs(kind == "font" and NM.FontList() or NM.TextureList()) do
+            out[#out + 1] = {
+                text = e.name, checked = (e.name == row.get()),
+                texture = (kind ~= "font") and e.path or nil,
+                font = (kind == "font") and e.path or nil,
+                func = function() row.set(e.name); window:Changed() end,
+            }
         end
+        return out
     end
-    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    box:SetScript("OnEscapePressed", function(self)
-        self:SetText(getter() or "")
-        self:ClearFocus()
-    end)
-    box:SetScript("OnEditFocusLost", function(self) Commit(self:GetText()) end)
-    box:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine("Background picture")
-        GameTooltip:AddLine("1. Make a folder named nugsMeter inside World of Warcraft\\" .. NM.ClientFolder() .. "\\Interface\\", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("2. Save your picture there as a .tga or .blp file.", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("3. Type its name here, e.g. dragon.tga, and press Enter.", 0.8, 0.8, 0.8, true)
-        GameTooltip:AddLine("A picture added while the game is running may need a restart before it shows.", 0.6, 0.6, 0.6, true)
-        GameTooltip:Show()
-    end)
-    box:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-    holder.Refresh = function()
-        local name = getter() or ""
-        if not box:HasFocus() then box:SetText(name) end
-        local style = EditStyle()
-        local loaded = NM.ApplyBackgroundImage(probe, style)
-        probe:Hide()
-        if loaded == nil then
-            status:SetText("None. Hover the box for how to add one.")
-            status:SetTextColor(unpack(C.faint))
-        elseif loaded == false then
-            status:SetText("The game could not open " .. NM.BackgroundPath(name))
-            status:SetTextColor(1, 0.45, 0.4)
-        else
-            status:SetText("Using " .. NM.BackgroundPath(name) .. ". If the preview stays empty, the game cannot read the file.")
-            status:SetTextColor(unpack(C.faint))
-        end
-    end
-    sink[#sink + 1] = holder
-    return holder
-end
-
--- A scroll frame whose content is given an explicit width at creation. Relying on
--- OnSizeChanged to copy the scroll's width over is NOT enough: it fires while the
--- scroll still measures 0, copies the 0, and the rows come out zero-wide - drawn,
--- but with no hit rectangle, so a list you can read and cannot click.
-local function ScrollArea(parent, contentWidth)
-    local scroll = CreateFrame("ScrollFrame", nil, parent)
-    local content = CreateFrame("Frame", nil, scroll)
-    content:SetSize(contentWidth, 1)
-    scroll:SetScrollChild(content)
-    scroll.content = content
-
-    local thumb = scroll:CreateTexture(nil, "OVERLAY")
-    thumb:SetWidth(3)
-    thumb:SetColorTexture(unpack(C.accent))
-
-    function scroll:UpdateBar()
-        local viewH = self:GetHeight() or 1
-        local totalH = content:GetHeight() or 1
-        local maxS = math.max(0, totalH - viewH)
-        if self:GetVerticalScroll() > maxS then self:SetVerticalScroll(maxS) end
-        if maxS <= 0 then thumb:Hide() return end
-        thumb:Show()
-        local thumbH = math.max(20, viewH * math.min(1, viewH / totalH))
-        local pos = (self:GetVerticalScroll() / maxS) * (viewH - thumbH)
-        thumb:SetHeight(thumbH)
-        thumb:ClearAllPoints()
-        thumb:SetPoint("TOPRIGHT", self, "TOPRIGHT", 0, -pos)
-    end
-
-    scroll:EnableMouseWheel(true)
-    scroll:SetScript("OnMouseWheel", function(self, delta)
-        local maxS = math.max(0, (content:GetHeight() or 1) - (self:GetHeight() or 1))
-        self:SetVerticalScroll(math.max(0, math.min(maxS, self:GetVerticalScroll() - delta * 34)))
-        self:UpdateBar()
-    end)
-    scroll:SetScript("OnSizeChanged", function(self) self:UpdateBar() end)
-    return scroll
+    return row
 end
 
 --------------------------------------------------------------------------------
--- Column layout: widgets say when they apply (`show`) and the column re-flows
--- around whatever is hidden, so nothing leaves a hole.
+-- Windows page
 --------------------------------------------------------------------------------
-local function NewColumn(parent, width)
-    local col = { parent = parent, width = width, items = {} }
-
-    function col:Add(region, height, show)
-        local isText = region.GetObjectType and region:GetObjectType() == "FontString"
-        self.items[#self.items + 1] = { region = region, h = height, show = show, stretch = not isText }
-        return region
-    end
-    function col:Gap(h, show) self.items[#self.items + 1] = { h = h, show = show } end
-    function col:Header(text, show)
-        self:Gap(8, show)
-        local fs = Label(self.parent, text, "GameFontNormal", C.accent)
-        return self:Add(fs, 22, show)
-    end
-    function col:Hint(text, show)
-        local fs = Label(self.parent, text, "GameFontDisableSmall", C.faint)
-        fs:SetWordWrap(true)
-        local _, lines = text:gsub("\n", "")
-        return self:Add(fs, 16 + lines * 12, show)
-    end
-    function col:Layout()
-        local y = 0
-        for _, item in ipairs(self.items) do
-            local visible = (not item.show) or item.show()
-            if item.region then
-                if visible then
-                    item.region:Show()
-                    item.region:ClearAllPoints()
-                    item.region:SetPoint("TOPLEFT", self.parent, "TOPLEFT", 0, -y)
-                    if item.stretch then
-                        item.region:SetPoint("TOPRIGHT", self.parent, "TOPLEFT", self.width, -y)
-                    else
-                        item.region:SetWidth(self.width)
-                    end
-                    y = y + item.h
-                else
-                    item.region:Hide()
-                end
-            elseif visible then
-                y = y + item.h
-            end
-        end
-        return y
-    end
-    return col
-end
-
---------------------------------------------------------------------------------
--- Tabs
---------------------------------------------------------------------------------
-local TABS = {
-    { key = "windows",   label = "Windows" },
-    { key = "bars",      label = "Bars" },
-    { key = "text",      label = "Text" },
-    { key = "behaviour", label = "Behaviour" },
-}
-local tabButtons = {}
-local RefreshOptions   -- forward: SelectTab calls it, it is defined further down
-
-local function SelectTab(key)
-    currentTab = key
-    for _, tab in ipairs(tabButtons) do
-        local on = tab.key == key
-        tab.underline:SetShown(on)
-        tab.text:SetTextColor(unpack(on and C.gold or C.faint))
-    end
-    for k, p in pairs(panels) do p:SetShown(k == key) end
-    RefreshOptions()
-end
-
-local function BuildTabs(parent)
-    local x = 0
-    for _, entry in ipairs(TABS) do
-        local tab = CreateFrame("Button", nil, parent)
-        tab.key = entry.key
-        tab:SetSize(92, 24)
-        tab:SetPoint("TOPLEFT", 10 + x, -36)
-        tab.text = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        tab.text:SetPoint("CENTER", 0, 1)
-        tab.text:SetText(entry.label)
-        tab.underline = tab:CreateTexture(nil, "OVERLAY")
-        tab.underline:SetPoint("BOTTOMLEFT", 6, 0)
-        tab.underline:SetPoint("BOTTOMRIGHT", -6, 0)
-        tab.underline:SetHeight(2)
-        tab.underline:SetColorTexture(unpack(C.accent))
-        tab:SetScript("OnClick", function() SelectTab(entry.key) end)
-        tab:SetScript("OnEnter", function(self) if self.key ~= currentTab then self.text:SetTextColor(1, 1, 1) end end)
-        tab:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(self.key == currentTab and C.gold or C.faint)) end)
-        tabButtons[#tabButtons + 1] = tab
-        x = x + 94
-    end
-end
-
---------------------------------------------------------------------------------
--- Windows tab
---------------------------------------------------------------------------------
-local LIST_ROWS = 6
-local listRows, listOffset = {}, 0
+local LIST_ROW = 34
+local listRows = {}
 
 local function AnchorText(cfg)
-    if not cfg.anchor then return "" end
-    local parent = NM.WindowConfig(cfg.anchor.to)
-    if not parent then return "" end
+    local parent = cfg.anchor and NM.WindowConfig(cfg.anchor.to)
+    if not parent then return nil end
     local where = { below = "below", above = "above", left = "left of", right = "right of" }
-    return "  |cff8cd2ff" .. (where[cfg.anchor.side] or "on") .. " " .. WindowName(parent) .. "|r"
+    return (where[cfg.anchor.side] or "on") .. " " .. WindowName(parent):lower()
 end
 
-local function BuildWindowList(content, col)
-    local holder = CreateFrame("Frame", nil, content)
-    holder:SetHeight(LIST_ROWS * 22 + 6)
-    Backdrop(holder, { 0, 0, 0, 0.35 }, 1)
-    for i = 1, LIST_ROWS do
-        local row = CreateFrame("Button", nil, holder)
-        row:SetHeight(22)
-        row:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 22)
-        row:SetPoint("TOPRIGHT", -3, -3 - (i - 1) * 22)
-        row.sel = row:CreateTexture(nil, "BACKGROUND")
-        row.sel:SetAllPoints()
-        row.sel:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.18)
-        row.hl = row:CreateTexture(nil, "BACKGROUND")
-        row.hl:SetAllPoints()
-        row.hl:SetColorTexture(unpack(C.rowB))
-        row.hl:Hide()
-        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.text:SetPoint("LEFT", 8, 0)
-        row.text:SetPoint("RIGHT", -8, 0)
-        row.text:SetJustifyH("LEFT")
-        row:SetScript("OnEnter", function(self) self.hl:Show() end)
-        row:SetScript("OnLeave", function(self) self.hl:Hide() end)
-        row:SetScript("OnClick", function(self)
-            selectedId = self.cfgId
-            NM.RefreshOptions()
-        end)
-        listRows[i] = row
+local function ListRow(holder, i)
+    local row = CreateFrame("Button", nil, holder)
+    row:SetHeight(LIST_ROW - 2)
+    row:SetPoint("TOPLEFT", -8, -(i - 1) * LIST_ROW)
+    row:SetPoint("TOPRIGHT", 8, -(i - 1) * LIST_ROW)
+    row.box = Kit.Round(row, 6, Kit.C.control)
+    row.dot = Kit.Glyph(row, "disc", 7, C.accent)
+    row.dot:SetPoint("LEFT", 12, 0)
+    row.name = Kit.Text(row, "", 12.5)
+    row.name:SetPoint("LEFT", 28, 0)
+    row.view = Kit.Text(row, "", 11.5, Kit.C.sub)
+    row.view:SetPoint("LEFT", row.name, "RIGHT", 10, 0)
+    row.note = Kit.Text(row, "", 11, Kit.C.sub)
+    row.note:SetPoint("RIGHT", -12, 0)
+    row.note:SetJustifyH("RIGHT")
+    row.view:SetPoint("RIGHT", row.note, "LEFT", -10, 0)   -- a long fight name is cut short
+    row.view:SetWordWrap(false)
+    function row:Paint()
+        local c = self.selected and Kit.C.hover or Kit.C.control
+        self.box:SetColor(c[1], c[2], c[3], self.selected and 1 or self.over and 0.6 or 0)
+        self.dot:SetVertexColor(unpack(self.selected and C.accent or Kit.C.faint))
     end
-    -- More windows than rows: the wheel walks through the rest.
-    local more = holder:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    more:SetPoint("BOTTOMRIGHT", holder, "TOPRIGHT", 0, 3)
-    holder:SetScript("OnMouseWheel", function(_, delta)
-        listOffset = listOffset - delta
-        holder.Refresh()
+    row:SetScript("OnEnter", function(self) self.over = true; self:Paint() end)
+    row:SetScript("OnLeave", function(self) self.over = false; self:Paint() end)
+    row:SetScript("OnClick", function(self)
+        selectedId = self.cfgId
+        NM.RefreshOptions()
     end)
+    listRows[i] = row
+    return row
+end
 
+local function BuildWindowsPage()
+    local page = window:Page({
+        key = "windows", label = "Windows", icon = "windows",
+        subtitle = "Which windows you have, and what each one shows.",
+    })
+
+    local card = page:Card("Your windows")
+    local holder = CreateFrame("Frame")
+    local listRow
     holder.Refresh = function()
         local cfgSel = SelectedConfig()
-        local extra = math.max(0, #NM.db.windows - LIST_ROWS)
-        listOffset = math.max(0, math.min(listOffset, extra))
-        holder:EnableMouseWheel(extra > 0)
-        more:SetText(extra > 0 and (#NM.db.windows .. " windows - scroll for more") or "")
-        for i, row in ipairs(listRows) do
-            local cfg = NM.db.windows[i + listOffset]
-            if cfg then
-                row.cfgId = cfg.id
-                local view = NM.ViewInfo(cfg.view)
-                row.text:SetText(("%s  |cffffd56b%s|r  |cff888888%s|r%s%s"):format(
-                    WindowName(cfg), view.label, NM.Data.SegmentLabel(cfg.segment),
-                    AnchorText(cfg), cfg.style and "  |cff888888(own look)|r" or ""))
-                row.sel:SetShown(cfg == cfgSel)
-                row:Show()
-            else
-                row:Hide()
-            end
+        local windows = NM.db.windows
+        for i, cfg in ipairs(windows) do
+            local row = listRows[i] or ListRow(holder, i)
+            row.cfgId = cfg.id
+            row.selected = cfg == cfgSel
+            row.name:SetText(WindowName(cfg))
+            row.view:SetText(NM.ViewInfo(cfg.view).label .. ", " .. NM.Data.SegmentLabel(cfg.segment))
+            local notes = {}
+            if cfg.style then notes[1] = "own look" end
+            notes[#notes + 1] = AnchorText(cfg)
+            row.note:SetText((table.concat(notes, ", "):gsub("^%l", string.upper)))
+            row:Paint()
+            row:Show()
         end
+        for i = #windows + 1, #listRows do listRows[i]:Hide() end
+        listRow.controlH = #windows * LIST_ROW - 2
+        holder:SetHeight(listRow.controlH)
     end
-    sink[#sink + 1] = holder
-    col:Add(holder, LIST_ROWS * 22 + 12)
-end
+    listRow = card:Custom(holder, LIST_ROW)
+    card:Buttons({
+        { label = "New window", icon = "plus", kind = "primary", func = function()
+            local m = NM.AddWindow(NM.meters[selectedId])
+            selectedId = m.cfg.id
+            NM.RefreshOptions()
+        end },
+        { label = "Pull off its group", grey = function() return not SelectedConfig().anchor end, func = function()
+            NM.DetachWindow(selectedId)
+            NM.RefreshOptions()
+        end },
+        { label = "Close window", kind = "danger", grey = function() return #NM.db.windows <= 1 end, func = function()
+            NM.RemoveWindow(selectedId)
+            selectedId = nil
+            NM.RefreshOptions()
+        end },
+    })
 
-local function BuildWindowsPanel(content)
-    local col = NewColumn(content, COL_W)
-    cols.windows = col
-
-    col:Header("Your windows")
-    BuildWindowList(content, col)
-
-    local buttons = CreateFrame("Frame", nil, content)
-    buttons:SetHeight(26)
-    local newBtn = Button(buttons, "New window", 110, 22, function()
-        local m = NM.AddWindow(NM.meters[selectedId])
-        selectedId = m.cfg.id
-        NM.RefreshOptions()
-    end)
-    newBtn:SetPoint("LEFT", 0, 0)
-    local pullBtn = Button(buttons, "Pull off its group", 130, 22, function()
-        NM.DetachWindow(selectedId)
-        NM.RefreshOptions()
-    end)
-    pullBtn:SetPoint("LEFT", newBtn, "RIGHT", 6, 0)
-    local closeBtn = Button(buttons, "Close window", 110, 22, function()
-        NM.RemoveWindow(selectedId)
-        selectedId = nil
-        NM.RefreshOptions()
-    end)
-    closeBtn:SetPoint("LEFT", pullBtn, "RIGHT", 6, 0)
-    buttons.Refresh = function()
-        local cfg = SelectedConfig()
-        pullBtn:SetGrey(not (cfg and cfg.anchor))
-        closeBtn:SetGrey(#NM.db.windows <= 1)
-    end
-    sink[#sink + 1] = buttons
-    col:Add(buttons, 30)
-
-    col:Header("Selected window")
-    col:Add(Dropdown(content,
-        function() return "Shows: " .. NM.ViewInfo(SelectedConfig().view).label end,
-        function()
+    card = page:Card("Selected window")
+    card:Dropdown({
+        label = "Shows",
+        text = function() return NM.ViewInfo(SelectedConfig().view).label end,
+        items = function()
             local out, group = {}, nil
             for _, v in ipairs(NM.VIEWS) do
                 if v.group ~= group then
@@ -833,233 +222,303 @@ local function BuildWindowsPanel(content)
                 }
             end
             return out
-        end), ROW_H + 4)
-    col:Add(Choice(content, "Fight", {
-            { key = "current", label = "Current" }, { key = "overall", label = "Overall" } },
-        function() local s = SelectedConfig().segment; return (s == "overall") and "overall" or "current" end,
-        function(v)
+        end,
+    })
+    card:Segment({
+        label = "Fight",
+        options = { { key = "current", label = "Current" }, { key = "overall", label = "Overall" } },
+        get = function() return SelectedConfig().segment == "overall" and "overall" or "current" end,
+        set = function(v)
             local m = NM.meters[SelectedConfig().id]
             if m then NM.SetSegment(m, v) else SelectedConfig().segment = v end
-        end), ROW_H + 6)
-
-    col:Add(Slider(content, "Scale (the whole group)", 0.5, 2, 0.05,
-        function() return NM.RootOf(SelectedConfig()).scale or 1 end,
-        function(v) NM.SetScale(SelectedConfig(), v) end, "%.2f"), 44)
-    local widthSlider = Slider(content, "Width", 140, 900, 1,
-        function() return SelectedConfig().w end,
-        function(v)
-            local cfg = SelectedConfig()
-            cfg.w = v
-            NM.PlaceTree(NM.RootOf(cfg))
-        end, "%d")
-    col:Add(widthSlider, 44)
-    local heightSlider = Slider(content, "Height", 60, 900, 1,
-        function() return SelectedConfig().h end,
-        function(v)
-            local cfg = SelectedConfig()
-            cfg.h = v
-            NM.PlaceTree(NM.RootOf(cfg))
-        end, "%d")
-    col:Add(heightSlider, 44)
-    -- A window attached above or below follows its neighbour's width, one beside
-    -- it follows the height. The slider for the size it does not own is greyed
-    -- rather than hidden, so it is clear why it will not move.
-    local sizeLock = CreateFrame("Frame", nil, content)
-    sizeLock.Refresh = function()
-        local side = SelectedConfig().anchor and SelectedConfig().anchor.side
-        widthSlider:SetGrey(side == "below" or side == "above")
-        heightSlider:SetGrey(side == "left" or side == "right")
+        end,
+    })
+    card:Slider({
+        label = "Scale", desc = "Attached windows scale together.",
+        min = 0.5, max = 2, step = 0.05, percent = true,
+        get = function() return NM.RootOf(SelectedConfig()).scale or 1 end,
+        set = function(v) NM.SetScale(SelectedConfig(), v) end,
+        default = function() return 1 end,
+    })
+    -- A window attached above or below follows its neighbour's width, one beside it the
+    -- height. The size it does not own is greyed rather than hidden, so it is clear why
+    -- it will not move.
+    local function Side() return SelectedConfig().anchor and SelectedConfig().anchor.side end
+    local function SetSize(key, v)
+        local cfg = SelectedConfig()
+        cfg[key] = v
+        NM.PlaceTree(NM.RootOf(cfg))
     end
-    sink[#sink + 1] = sizeLock
+    card:Slider({
+        label = "Width", min = 140, max = 900, step = 1,
+        get = function() return SelectedConfig().w end,
+        set = function(v) SetSize("w", v) end,
+        grey = function() return Side() == "below" or Side() == "above" end,
+    })
+    card:Slider({
+        label = "Height", min = 60, max = 900, step = 1,
+        get = function() return SelectedConfig().h end,
+        set = function(v) SetSize("h", v) end,
+        grey = function() return Side() == "left" or Side() == "right" end,
+    })
+    card:Switch({
+        label = "Give this window its own look",
+        desc = "The Bars and Text pages then change this window only.",
+        get = function() return SelectedConfig().style ~= nil end,
+        set = function(v) NM.SetOwnStyle(SelectedConfig(), v) end,
+    })
 
-    col:Add(Check(content, "Give this window its own look",
-        function() return SelectedConfig().style ~= nil end,
-        function(v) NM.SetOwnStyle(SelectedConfig(), v) end,
-        "Off: it follows the shared look every window uses. On: the Bars and Text tabs change this window only."), ROW_H)
-
-    col:Header("Placing")
-    col:Add(Check(content, "Lock windows",
-        function() return NM.db.locked end,
-        function(v) NM.SetLocked(v) end,
-        "Unlocked windows show a resize grip and can be dragged by their title bar. Windows lock themselves when a fight starts."), ROW_H)
-    col:Hint("Drag a window's title bar against another window's edge and it\n" ..
-             "attaches there. Drag the top window to move the whole group;\n" ..
-             "drag any other window to pull it off.")
+    card = page:Card("Placing")
+    card:Switch({
+        label = "Lock windows",
+        desc = "Unlocked, drag them by the title bar and resize them by the corner. They lock themselves when a fight starts.",
+        get = function() return NM.db.locked end,
+        set = function(v) NM.SetLocked(v) end,
+    })
+    card:Note("Drag a window against another's edge and it attaches there. The top window moves the whole group; dragging any other pulls it off.")
 end
 
 --------------------------------------------------------------------------------
--- Bars tab
+-- Bars page
 --------------------------------------------------------------------------------
-local function StyleGet(key) return function() return EditStyle()[key] end end
-local function StyleSet(key) return function(v) EditStyle()[key] = v end end
-local function StyleColor(key) return function() return EditStyle()[key] end end
 
-local function BuildBarsPanel(content)
-    local col = NewColumn(content, COL_W)
-    cols.bars = col
+-- The ready-made styles, each as a small picture of itself.
+local TILE_H, TILE_GAP = 84, 10
+local TILE_BARS = { { "ROGUE", 1 }, { "MAGE", 0.78 }, { "DRUID", 0.55 }, { "SHAMAN", 0.36 } }
 
-    col:Header("Start from a style")
-    local presets = CreateFrame("Frame", nil, content)
-    presets:SetHeight(26)
-    local prev
-    for _, p in ipairs(NM.PRESETS) do
-        local b = Button(presets, p.label, 100, 22, function()
-            NM.ApplyPreset(EditStyle(), p.key)
-            Changed()
-        end)
-        b.tip = p.hint
-        if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("LEFT", 0, 0) end
-        prev = b
+local function MatchesPreset(style, preset)
+    for k, v in pairs(preset.style) do
+        local now = style[k]
+        if type(v) == "table" then
+            for i = 1, #v do
+                if math.abs((now[i] or 1) - v[i]) > 0.001 then return false end
+            end
+        elseif now ~= v then
+            return false
+        end
     end
-    col:Add(presets, 28)
-    col:Hint("A style sets the look only. Which numbers you show is kept.")
+    return true
+end
 
-    col:Header("Bars")
-    col:Add(Slider(content, "Bar height", 10, 40, 1, StyleGet("barHeight"), StyleSet("barHeight"), "%d"), 44)
-    col:Add(Slider(content, "Space between bars", 0, 8, 1, StyleGet("barSpacing"), StyleSet("barSpacing"), "%d"), 44)
-    col:Add(MediaDropdown(content, "texture", "Texture", StyleGet("barTexture"), StyleSet("barTexture")), ROW_H + 6)
-    col:Add(Choice(content, "Colour", {
-            { key = "class", label = "Class colour" }, { key = "custom", label = "One colour" } },
-        StyleGet("barColorMode"), StyleSet("barColorMode")), ROW_H + 6)
-    col:Add(Swatch(content, "Bar colour", StyleColor("barColor"), false), ROW_H + 2,
-        function() return EditStyle().barColorMode == "custom" end)
-    col:Add(Slider(content, "Bar opacity", 0.1, 1, 0.05, StyleGet("barAlpha"), StyleSet("barAlpha"), "%.2f"), 44)
-    col:Add(Swatch(content, "Empty lane behind each bar", StyleColor("trackColor"), true), ROW_H + 2)
-    col:Add(Choice(content, "Icon", {
-            { key = "spec", label = "Spec" }, { key = "class", label = "Class" }, { key = "none", label = "None" } },
-        StyleGet("icon"), StyleSet("icon")), ROW_H + 6)
-    col:Add(Check(content, "Smooth bar movement", StyleGet("smooth"), StyleSet("smooth"),
-        "Bars glide to their new length instead of jumping."), ROW_H)
+local function PresetTile(holder, preset, tileW)
+    local s = preset.style
+    local tile = CreateFrame("Button", nil, holder)
+    tile.kitLabel = preset.label
+    tile:SetSize(tileW, TILE_H)
+    local box = Kit.Panel(tile, 8, Kit.C.well, Kit.C.cardRim)
+    -- A little over half the real size, so a thin-barred style still looks thin.
+    local y, h = 10, s.barHeight * 0.55
+    for n = 1, math.min(#TILE_BARS, math.floor(46 / (h + s.barSpacing) + 0.01)) do
+        local left = 10
+        local r, g, b = NM.ClassColor(TILE_BARS[n][1])
+        if s.icon ~= "none" then
+            local dot = tile:CreateTexture(nil, "ARTWORK")
+            dot:SetPoint("TOPLEFT", left, -y)
+            dot:SetSize(h, h)
+            dot:SetColorTexture(r * 0.6, g * 0.6, b * 0.6, 1)
+            left = left + h + 1
+        end
+        local bar = tile:CreateTexture(nil, "ARTWORK")
+        bar:SetTexture(NM.TexturePath(s.barTexture))
+        bar:SetVertexColor(r, g, b, s.barAlpha)
+        bar:SetPoint("TOPLEFT", left, -y)
+        bar:SetSize((tileW - 10 - left) * TILE_BARS[n][2], h)
+        y = y + h + s.barSpacing
+    end
+    local name = Kit.Text(tile, preset.label, 12, Kit.C.sub)
+    name:SetPoint("BOTTOMLEFT", 11, 9)
+    local tick = Kit.Glyph(tile, "check", 12, C.accent)
+    tick:SetPoint("BOTTOMRIGHT", -10, 9)
 
-    col:Header("Window")
-    col:Add(Swatch(content, "Background colour", StyleColor("bgColor"), true), ROW_H + 2)
-    col:Add(ImageInput(content, StyleGet("bgImage"), StyleSet("bgImage")), 66)
-    col:Add(Slider(content, "Picture opacity", 0.05, 1, 0.05, StyleGet("bgImageAlpha"), StyleSet("bgImageAlpha"), "%.2f"), 44,
-        function() return NM.BackgroundPath(EditStyle().bgImage) ~= nil end)
-    col:Add(Slider(content, "Border size (0 = none)", 0, NM.MAX_BORDER, 1, StyleGet("borderSize"), StyleSet("borderSize"), "%d"), 44)
-    col:Add(Swatch(content, "Border colour", StyleColor("borderColor"), true), ROW_H + 2,
-        function() return (EditStyle().borderSize or 0) > 0 end)
-    col:Add(Check(content, "Show the title bar", StyleGet("header"), StyleSet("header"),
-        "Off hides it while the windows are locked. Right-click a window for its menu."), ROW_H)
-    col:Add(Check(content, "Reset button on the title bar", StyleGet("showReset"), StyleSet("showReset"),
-        "Clears every recorded fight. It asks before it does."), ROW_H)
-    col:Add(Swatch(content, "Title bar", StyleColor("headerColor"), true), ROW_H + 2)
-    col:Add(Swatch(content, "Accent line", StyleColor("accent"), false), ROW_H + 2)
+    local function Paint()
+        local lit = tile.chosen or tile.over
+        box:SetRim(unpack(tile.chosen and C.accent or tile.over and Kit.C.hover or Kit.C.cardRim))
+        name:SetTextColor(unpack(lit and Kit.C.text or Kit.C.sub))
+        tick:SetShown(tile.chosen)
+    end
+    tile:SetScript("OnClick", function()
+        NM.ApplyPreset(EditStyle(), preset.key)
+        window:Changed()
+    end)
+    tile:SetScript("OnEnter", function(self)
+        self.over = true
+        Paint()
+        Kit.ShowTip(self, preset.label, preset.hint)
+    end)
+    tile:SetScript("OnLeave", function(self)
+        self.over = false
+        Paint()
+        GameTooltip:Hide()
+    end)
+    function tile.Refresh()
+        tile.chosen = MatchesPreset(EditStyle(), preset)
+        Paint()
+    end
+    return tile
+end
+
+local function BuildBarsPage()
+    local page = window:Page({
+        key = "bars", label = "Bars", icon = "bars",
+        subtitle = "The look of the bars and the window behind them.",
+    })
+
+    local card = page:Card("Start from a style")
+    local holder, tiles = CreateFrame("Frame"), {}
+    local tileW = (page.width - 32 - TILE_GAP * (#NM.PRESETS - 1)) / #NM.PRESETS
+    for i, preset in ipairs(NM.PRESETS) do
+        tiles[i] = PresetTile(holder, preset, tileW)
+        tiles[i]:SetPoint("TOPLEFT", (i - 1) * (tileW + TILE_GAP), 0)
+    end
+    holder.Refresh = function() for _, t in ipairs(tiles) do t.Refresh() end end
+    card:Custom(holder, TILE_H)
+    card:Note("Sets the look only. The numbers you chose to show are kept.")
+
+    card = page:Card("Bars")
+    card:Slider(Style("barHeight", { label = "Height", min = 10, max = 40, step = 1 }))
+    card:Slider(Style("barSpacing", { label = "Space between", min = 0, max = 8, step = 1 }))
+    card:Dropdown(Media("texture", "barTexture", { label = "Texture" }))
+    card:Segment(Style("barColorMode", { label = "Colour", options = {
+        { key = "class", label = "Class colour" }, { key = "custom", label = "One colour" } } }))
+    card:Color(Style("barColor", { label = "Bar colour",
+        show = function() return EditStyle().barColorMode == "custom" end }))
+    card:Slider(Style("barAlpha", { label = "Opacity", min = 0.1, max = 1, step = 0.05, percent = true }))
+    card:Color(Style("trackColor", { label = "Empty part of the bar", alpha = true }))
+    card:Segment(Style("icon", { label = "Icon", options = {
+        { key = "spec", label = "Spec" }, { key = "class", label = "Class" }, { key = "none", label = "None" } } }))
+    card:Switch(Style("smooth", { label = "Smooth movement",
+        desc = "Bars glide to their new length instead of jumping." }))
+
+    card = page:Card("Background")
+    card:Color(Style("bgColor", { label = "Colour", alpha = true }))
+    card:Input({
+        label = "Background picture", placeholder = "None",
+        get = function() return EditStyle().bgImage or "" end,
+        set = function(v) EditStyle().bgImage = v end,
+        tip = {
+            "1. Make a folder named nugsMeter inside World of Warcraft\\" .. NM.ClientFolder() .. "\\Interface\\",
+            "2. Save your picture there as a .tga or .blp file.",
+            "3. Type its name here, e.g. dragon.tga, and press Enter.",
+            "A picture added while the game is running may need a restart before it shows.",
+        },
+        status = function()
+            local style = EditStyle()
+            local loaded = NM.ApplyBackgroundImage(window.probe, style)
+            window.probe:Hide()
+            if loaded == nil then return "Point at the box for how to add one." end
+            if loaded == false then return "The game could not open " .. NM.BackgroundPath(style.bgImage), true end
+            return "Using " .. NM.BackgroundPath(style.bgImage)
+        end,
+    })
+    card:Slider(Style("bgImageAlpha", { label = "Picture opacity", min = 0.05, max = 1, step = 0.05, percent = true,
+        show = function() return NM.BackgroundPath(EditStyle().bgImage) ~= nil end }))
+    card:Slider(Style("borderSize", { label = "Border size", min = 0, max = NM.MAX_BORDER, step = 1 }))
+    card:Color(Style("borderColor", { label = "Border colour", alpha = true,
+        show = function() return (EditStyle().borderSize or 0) > 0 end }))
+
+    card = page:Card("Title bar")
+    card:Switch(Style("header", { label = "Show the title bar",
+        desc = "When off, it still shows while windows are unlocked." }))
+    card:Switch(Style("showReset", { label = "Reset button",
+        desc = "Clears every recorded fight. It asks first." }))
+    card:Color(Style("headerColor", { label = "Colour", alpha = true }))
+    card:Color(Style("accent", { label = "Accent line" }))
 end
 
 --------------------------------------------------------------------------------
--- Text tab
+-- Text page
 --------------------------------------------------------------------------------
-local function BuildTextPanel(content)
-    local col = NewColumn(content, COL_W)
-    cols.text = col
+local function BuildTextPage()
+    local page = window:Page({
+        key = "text", label = "Text", icon = "text",
+        subtitle = "Fonts, names, and which numbers each row shows.",
+    })
 
-    col:Header("Bar text")
-    col:Add(MediaDropdown(content, "font", "Font", StyleGet("font"), StyleSet("font")), ROW_H + 6)
-    col:Add(Slider(content, "Size", 8, 20, 1, StyleGet("fontSize"), StyleSet("fontSize"), "%d"), 44)
+    local card = page:Card("Fonts")
+    card:Dropdown(Media("font", "font", { label = "Bar font" }))
+    card:Slider(Style("fontSize", { label = "Bar text size", min = 8, max = 20, step = 1 }))
+    card:Dropdown(Media("font", "headerFont", { label = "Title font" }))
+    card:Slider(Style("headerFontSize", { label = "Title text size", min = 8, max = 18, step = 1 }))
+    card:Segment(Style("outline", { label = "Outline", options = {
+        { key = "", label = "None" }, { key = "OUTLINE", label = "Thin" }, { key = "THICKOUTLINE", label = "Thick" } } }))
+    card:Switch(Style("shadow", { label = "Drop shadow" }))
 
-    col:Header("Title bar text")
-    col:Add(MediaDropdown(content, "font", "Font", StyleGet("headerFont"), StyleSet("headerFont")), ROW_H + 6)
-    col:Add(Slider(content, "Size", 8, 18, 1, StyleGet("headerFontSize"), StyleSet("headerFontSize"), "%d"), 44)
+    card = page:Card("Names")
+    card:Segment(Style("nameColorMode", { label = "Colour", options = {
+        { key = "white", label = "White" }, { key = "class", label = "Class colour" } } }))
+    card:Switch(Style("showRank", { label = "Rank number" }))
+    card:Switch(Style("shortNames", { label = "Leave off the realm" }))
 
-    col:Header("Both")
-    col:Add(Choice(content, "Outline", {
-            { key = "", label = "None" }, { key = "OUTLINE", label = "Outline" }, { key = "THICKOUTLINE", label = "Thick" } },
-        StyleGet("outline"), StyleSet("outline")), ROW_H + 6)
-    col:Add(Check(content, "Drop shadow", StyleGet("shadow"), StyleSet("shadow")), ROW_H)
-
-    col:Header("Names")
-    col:Add(Choice(content, "Name colour", {
-            { key = "white", label = "White" }, { key = "class", label = "Class colour" } },
-        StyleGet("nameColorMode"), StyleSet("nameColorMode")), ROW_H + 6)
-    col:Add(Check(content, "Rank number (1. 2. 3.)", StyleGet("showRank"), StyleSet("showRank")), ROW_H)
-    col:Add(Check(content, "Leave off the realm", StyleGet("shortNames"), StyleSet("shortNames")), ROW_H)
-
-    col:Header("Numbers")
-    col:Add(Check(content, "Total", StyleGet("showTotal"), StyleSet("showTotal"),
-        "The amount for the fight. On a DPS or HPS view, the per-second number comes first instead."), ROW_H)
-    col:Add(Check(content, "Per second", StyleGet("showPerSecond"), StyleSet("showPerSecond")), ROW_H)
-    col:Add(Check(content, "Percent of the group", StyleGet("showPercent"), StyleSet("showPercent")), ROW_H)
-    col:Hint("Percentages appear as soon as a fight ends. While it runs the game\n" ..
-             "does not let any addon work them out - only its own meter can.")
-    col:Add(Choice(content, "Shorten big numbers", {
-            { key = "thousands", label = "From thousands (1.2K)" },
-            { key = "millions",  label = "From millions (1.2M)" },
-            { key = "off",       label = "Never" } },
-        StyleGet("abbreviate"), StyleSet("abbreviate")), ROW_H + 6)
-    col:Add(Check(content, "Thousands separators (1,234,567)", StyleGet("separators"), StyleSet("separators"),
-        "Applies to every number shown in full."), ROW_H)
-
-    -- The settings read back as numbers, so nobody has to imagine what "from
-    -- millions" does to a 56,789.
-    local example = Label(content, "", "GameFontHighlightSmall", C.text)
-    example.Refresh = function()
-        local s = EditStyle()
-        example:SetText("|cff888888Looks like:|r  " .. NM.FormatNumber(s, 1234) .. "   " ..
-            NM.FormatNumber(s, 56789) .. "   " .. NM.FormatNumber(s, 1234567) .. "   " ..
-            NM.FormatNumber(s, 98765432))
-    end
-    sink[#sink + 1] = example
-    col:Add(example, 20)
+    card = page:Card("Numbers")
+    card:Switch(Style("showTotal", { label = "Total",
+        desc = "On a DPS or HPS view, the per-second number comes first." }))
+    card:Switch(Style("showPerSecond", { label = "Per second" }))
+    card:Switch(Style("showPercent", { label = "Percent of the group",
+        desc = "Fills in when the fight ends. During one, the game keeps it from addons." }))
+    card:Segment(Style("abbreviate", { label = "Shorten big numbers", options = {
+        { key = "thousands", label = "From 1K" }, { key = "millions", label = "From 1M" },
+        { key = "off", label = "Never" } } }))
+    card:Switch(Style("separators", { label = "Thousands separators",
+        desc = "Applies to every number shown in full." }))
+    -- The settings read back as numbers, so nobody has to imagine what "From 1M" does
+    -- to a 56,789.
+    card:Note(function()
+        local s, out = EditStyle(), {}
+        for i, n in ipairs({ 1234, 56789, 1234567, 98765432 }) do out[i] = NM.FormatNumber(s, n) end
+        return "Looks like:   |cffe6ebf2" .. table.concat(out, "     ") .. "|r"
+    end)
 end
 
 --------------------------------------------------------------------------------
--- Behaviour tab
+-- Behaviour page
 --------------------------------------------------------------------------------
-local function BuildBehaviourPanel(content)
-    local col = NewColumn(content, COL_W)
-    cols.behaviour = col
-    local db = function() return NM.db end
+local function BuildBehaviourPage()
+    local page = window:Page({
+        key = "behaviour", label = "Behaviour", icon = "tune",
+        subtitle = "When the windows show, and what they do in a fight.",
+    })
 
-    col:Header("When to show")
-    col:Add(Choice(content, "Show windows", {
-            { key = "always", label = "Always" }, { key = "group", label = "In a group" },
-            { key = "instance", label = "In a dungeon, raid or battleground" } },
-        function() return db().showWhen end,
-        function(v) db().showWhen = v; NM.UpdateVisibility() end), ROW_H + 6)
+    local card = page:Card("When to show")
+    card:Segment(General("showWhen", { label = "Show windows", below = true, options = {
+        { key = "always", label = "Always" }, { key = "group", label = "In a group" },
+        { key = "instance", label = "In instances", tip = "Dungeons, raids and battlegrounds." } } },
+        NM.UpdateVisibility))
     for _, opt in ipairs(NM.HIDE_OPTIONS) do
-        col:Add(Check(content, opt.label,
-            function() return db().hideWhen[opt.key] end,
-            function(v)
-                db().hideWhen[opt.key] = v
+        card:Switch({
+            label = opt.label, desc = opt.tip,
+            get = function() return NM.db.hideWhen[opt.key] end,
+            set = function(v)
+                NM.db.hideWhen[opt.key] = v
                 if NM.RecheckHide then NM.RecheckHide() end
                 NM.UpdateVisibility()
-            end, opt.tip), ROW_H)
+            end,
+            default = function() return NM.DEFAULTS.hideWhen[opt.key] end,
+        })
     end
 
-    col:Header("Player details")
-    col:Add(Check(content, "Show spells and targets when pointing at a name",
-        function() return db().hoverDetails end,
-        function(v) db().hoverDetails = v; NM.HideHover() end,
-        "Clicking opens the full list, which stays open and scrolls. During a fight the game keeps names from addons, so targets fill in when it ends."), ROW_H)
-    col:Add(Slider(content, "Spells to list when pointing", 3, 12, 1,
-        function() return db().hoverSpells end, function(v) db().hoverSpells = v end, "%d"), 44)
-    col:Add(Slider(content, "Targets to list", 1, 10, 1,
-        function() return db().hoverTargets end, function(v) db().hoverTargets = v; NM.StyleBreakdown() end, "%d"), 44)
+    card = page:Card("Player details")
+    card:Switch(General("hoverDetails", { label = "Show when pointing at a name",
+        desc = "Their spells and targets. Clicking opens the full list, which stays open." }, NM.HideHover))
+    card:Slider(General("hoverSpells", { label = "Spells to list", min = 3, max = 12, step = 1,
+        grey = function() return not NM.db.hoverDetails end }))
+    card:Slider(General("hoverTargets", { label = "Targets to list", min = 1, max = 10, step = 1,
+        desc = "When pointing, and in the full list." }, NM.StyleBreakdown))
 
-    col:Header("During a fight")
-    col:Add(Check(content, "Jump to the current fight when a pull starts",
-        function() return db().switchToCurrent end, function(v) db().switchToCurrent = v end,
-        "A window left on an older fight goes back to Current as soon as combat starts."), ROW_H)
-    col:Add(Check(content, "Always show my own row",
-        function() return db().alwaysShowMe end, function(v) db().alwaysShowMe = v end,
-        "When you rank lower than the window has room for, your row takes the last line."), ROW_H)
+    card = page:Card("During a fight")
+    card:Switch(General("switchToCurrent", { label = "Jump to the current fight on a pull",
+        desc = "A window left on an older fight goes back to Current." }))
+    card:Switch(General("alwaysShowMe", { label = "Always show my own row",
+        desc = "When you rank below the last line, your row takes it." }))
 
-    col:Header("Blizzard's meter")
-    col:Add(Check(content, "Hide Blizzard's damage meter",
-        function() return db().hideBlizzard end,
-        function(v) db().hideBlizzard = v; NM.ApplyBlizzardMeter() end,
-        "Only its window. The data keeps flowing - it is the same data nugsMeter shows."), ROW_H)
-    col:Add(Check(content, "Clear the data when entering a new dungeon or raid",
-        function() return NM.GetResetOnNewInstance() end,
-        function(v) NM.SetResetOnNewInstance(v) end,
-        "The game's own setting, shared with its meter."), ROW_H)
-    local resetHolder = CreateFrame("Frame", nil, content)
-    resetHolder:SetHeight(26)
-    local reset = Button(resetHolder, "Reset meter data...", 150, 22, NM.ConfirmReset)
-    reset:SetPoint("LEFT", 0, 0)
-    col:Gap(6)
-    col:Add(resetHolder, 28)
+    card = page:Card("Meter data")
+    card:Switch(General("hideBlizzard", { label = "Hide Blizzard's damage meter",
+        desc = "Only its window. The data keeps flowing; nugsMeter shows the same data." }, NM.ApplyBlizzardMeter))
+    card:Switch({
+        label = "Start fresh in a new dungeon or raid",
+        desc = "The game's own setting, shared with its meter.",
+        get = NM.GetResetOnNewInstance, set = NM.SetResetOnNewInstance,
+    })
+    card:Buttons({ { label = "Reset meter data...", icon = "trash", kind = "danger", func = NM.ConfirmReset } })
 end
 
 --------------------------------------------------------------------------------
@@ -1082,141 +541,75 @@ local function RenderPreview()
     preview:SetHeaderText(view, "Current", 214)
     preview:Render(NM.Data.Sample(cfg.view), view)
 
-    local own = cfg.style ~= nil
-    editingLabel:SetText(own and ("Editing the look of |cffffd56b" .. WindowName(cfg) .. "|r only")
-                              or "Editing the look of |cffffd56bevery window|r")
+    editingLabel:SetText("Editing the look of |cffffd56b"
+        .. (cfg.style and WindowName(cfg) .. "|r only" or "every window|r"))
+end
+
+local function BuildPreview(side)
+    local title = Kit.Text(side, "Live preview", 12.5)
+    title:SetPoint("TOPLEFT", 15, -14)
+    local hint = Kit.Text(side, "A sample fight, drawn as your windows are.", 11, Kit.C.sub)
+    hint:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -5)
+    local dot = Kit.Glyph(side, "disc", 7, C.gold)
+    dot:SetPoint("BOTTOMLEFT", 16, 16)
+    editingLabel = Kit.Text(side, "", 11.5)
+    editingLabel:SetPoint("LEFT", dot, "RIGHT", 8, 0)
+    preview = NM.CreateMeter(side, previewCfg, true)
+    preview:SetPoint("TOP", side, "TOP", 0, -62)
+    preview:SetFrameLevel(side:GetFrameLevel() + 5)
+    preview.onResize = function() RenderPreview() end
 end
 
 --------------------------------------------------------------------------------
 -- Window
 --------------------------------------------------------------------------------
-local BUILDERS = {
-    windows = BuildWindowsPanel, bars = BuildBarsPanel,
-    text = BuildTextPanel, behaviour = BuildBehaviourPanel,
-}
-
-local lockBtn
-
 local function BuildWindow()
-    local f = CreateFrame("Frame", "nugsMeterOptions", UIParent)
-    f:SetSize(WIDTH, HEIGHT)
-    f:SetPoint("CENTER")
-    -- HIGH, one below the game's colour picker (DIALOG): clicking this window must
-    -- never raise it over the picker it opened.
-    f:SetFrameStrata("HIGH")
-    f:SetToplevel(true)
-    f:EnableMouse(true)
-    f:SetClampedToScreen(true)
-    Backdrop(f, C.bg, 1)
-    tinsert(UISpecialFrames, "nugsMeterOptions")   -- Escape closes it
-    window = f
+    window = Kit.Window({
+        name = "nugsMeterOptions", title = "nugsMeter", version = NM.version,
+        icon = "Interface\\AddOns\\nugsMeter\\icon",
+        width = WIDTH, height = HEIGHT, sideWidth = SIDE_W,
+        changed = function() NM.ApplyAllStyles() end,
+        refreshed = function()
+            if lockBtn then
+                lockBtn:SetLabel(NM.db.locked and "Unlock windows" or "Lock windows")
+                lockBtn:SetIcon(NM.db.locked and "lock" or "unlock", 13)
+            end
+            RenderPreview()
+        end,
+    })
+    -- A hidden texture to ask the game about a picture file, so the answer does not
+    -- depend on any meter window being on screen.
+    window.probe = window:CreateTexture(nil, "BACKGROUND")
+    window.probe:SetSize(1, 1)
+    window.probe:Hide()
 
-    -- Header bar, matching the rest of the suite.
-    local header = CreateFrame("Frame", nil, f)
-    Backdrop(header, C.header, 1)
-    header:SetPoint("TOPLEFT", 1, -1)
-    header:SetPoint("TOPRIGHT", -1, -1)
-    header:SetHeight(30)
-    NM.InstallMove(f, { label = "the settings window", handle = header })
-    local accent = header:CreateTexture(nil, "OVERLAY")
-    accent:SetPoint("BOTTOMLEFT"); accent:SetPoint("BOTTOMRIGHT")
-    accent:SetHeight(3)
-    accent:SetColorTexture(unpack(C.accent))
-    local icon = header:CreateTexture(nil, "OVERLAY")
-    icon:SetSize(18, 18)
-    icon:SetPoint("LEFT", 10, 0)
-    icon:SetTexture(ADDON_ICON)
-    local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-    title:SetText("nugsMeter |cff8cd2ffv" .. NM.version .. "|r")
-    title:SetTextColor(unpack(C.gold))
-    local close = Button(header, "x", 22, 18, function() f:Hide() end)
-    close:SetPoint("RIGHT", -6, 0)
+    BuildWindowsPage()
+    BuildBarsPage()
+    BuildTextPage()
+    BuildBehaviourPage()
+    BuildPreview(window.side)
+
+    local foot = CreateFrame("Frame", nil, window.rail)
+    foot:SetSize(158, _G.nugsSuite and 14 or 30)
+    local hint = Kit.Text(foot, "|cff8cd2ff/nmeter|r for commands", 10.5, Kit.C.sub)
+    hint:SetPoint("BOTTOMLEFT", 4, 0)
     if not _G.nugsSuite then
-        local suite = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        suite:SetPoint("RIGHT", close, "LEFT", -10, 0)
-        suite:SetText("Part of the |cff8cd2ffnugs suite|r")
-        suite:SetTextColor(unpack(C.faint))
+        local suite = Kit.Text(foot, "Part of the |cff8cd2ffnugs suite|r", 10.5, Kit.C.sub)
+        suite:SetPoint("BOTTOMLEFT", hint, "TOPLEFT", 0, 5)
     end
+    window:Foot(foot, 12)
+    lockBtn = Kit.Button(window.rail, "", 158, 30, function() NM.SetLocked(not NM.db.locked) end)
+    window:Foot(lockBtn)
 
-    BuildTabs(f)
-
-    for _, tab in ipairs(TABS) do
-        local panel = CreateFrame("Frame", nil, f)
-        Backdrop(panel, C.panel, 1)
-        panel:SetPoint("TOPLEFT", 10, -64)
-        panel:SetPoint("BOTTOMLEFT", 10, 44)
-        panel:SetWidth(LEFT_W)
-        local scroll = ScrollArea(panel, COL_W)
-        scroll:SetPoint("TOPLEFT", 14, -8)
-        scroll:SetPoint("BOTTOMRIGHT", -8, 8)
-        panels[tab.key] = panel
-        scrolls[tab.key] = scroll
-        widgets[tab.key] = {}
-        sink = widgets[tab.key]
-        BUILDERS[tab.key](scroll.content)
-    end
-
-    -- Preview pane.
-    previewHolder = CreateFrame("Frame", nil, f)
-    Backdrop(previewHolder, { 0.02, 0.02, 0.02, 0.9 }, 1)
-    previewHolder:SetPoint("TOPLEFT", 10 + LEFT_W + 10, -64)
-    previewHolder:SetPoint("BOTTOMRIGHT", -10, 44)
-    local pTitle = Label(previewHolder, "Preview", "GameFontNormal", C.accent)
-    pTitle:SetPoint("TOPLEFT", 12, -10)
-    local pHint = Label(previewHolder, "A sample fight, drawn exactly as your windows are.", "GameFontDisableSmall", C.faint)
-    pHint:SetPoint("TOPLEFT", pTitle, "BOTTOMLEFT", 0, -3)
-    editingLabel = Label(previewHolder, "", "GameFontHighlightSmall", C.text)
-    editingLabel:SetPoint("BOTTOMLEFT", 12, 10)
-    preview = NM.CreateMeter(previewHolder, previewCfg, true)
-    preview:SetPoint("TOP", previewHolder, "TOP", 0, -52)
-    preview:SetFrameLevel(previewHolder:GetFrameLevel() + 5)
-    preview.onResize = function() RenderPreview() end
-
-    -- Bottom bar.
-    lockBtn = Button(f, "", 130, 22, function() NM.SetLocked(not NM.db.locked) end)
-    lockBtn:SetPoint("BOTTOMLEFT", 10, 12)
-    local newBtn = Button(f, "New window", 100, 22, function()
-        local m = NM.AddWindow(NM.meters[selectedId])
-        selectedId = m.cfg.id
-        NM.RefreshOptions()
-    end)
-    newBtn:SetPoint("LEFT", lockBtn, "RIGHT", 6, 0)
-    local hint = Label(f, "|cff8cd2ff/nmeter|r for commands", "GameFontDisableSmall", C.faint)
-    hint:SetPoint("BOTTOMRIGHT", -12, 18)
-
-    f:HookScript("OnShow", function() NM.RefreshOptions() end)
-    f:HookScript("OnHide", function() NM.Menu.Close() end)
-
-    SelectTab("windows")
-
-    -- CreateFrame hands back a SHOWN frame. Without this the first /nmeter builds
-    -- a visible window and then toggles it straight back off.
-    f:Hide()
+    window:Open("windows")
 end
 
-local function EnsureWindow()
-    if not window then BuildWindow() end
+function NM.RefreshOptions()
+    if window and NM.db then window:Refresh() end
 end
-
-RefreshOptions = function()
-    if not window or not NM.db or not window:IsShown() then return end
-    local list = widgets[currentTab] or {}
-    for _, w in ipairs(list) do
-        if w.Refresh then w.Refresh() end
-    end
-    local col, scroll = cols[currentTab], scrolls[currentTab]
-    if col and scroll then
-        scroll.content:SetHeight(col:Layout() + 12)
-        scroll:UpdateBar()
-    end
-    if lockBtn then lockBtn:SetLabel(NM.db.locked and "Unlock windows" or "Lock windows") end
-    RenderPreview()
-end
-NM.RefreshOptions = RefreshOptions
 
 function NM.ToggleOptions(forceOpen, windowId)
-    EnsureWindow()
+    if not window then BuildWindow() end
     if windowId then selectedId = windowId end
     if window:IsShown() and not forceOpen then
         window:Hide()
@@ -1232,7 +625,7 @@ end
 -- the fight ends.
 function NM.OnCombatStartOptions()
     if window and window:IsShown() then window:Hide() end
-    NM.Menu.Close()
+    Kit.Menu.Close()
 end
 
 --------------------------------------------------------------------------------

@@ -28,6 +28,7 @@
 local ADDON_NAME, NM = ...
 
 NM.name    = ADDON_NAME
+NM.Menu    = NM.Kit.Menu   -- the popup list every menu here uses, from nugsUI.lua
 NM.version = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(ADDON_NAME, "Version"))
              or "0.1.0"
 
